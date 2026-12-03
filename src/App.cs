@@ -85,10 +85,18 @@ namespace DiscordTunnel
 
         bool preparing;
 
-        async void Toggle()
+        bool usedAlternateAdapter, waitingToRetry;
+
+        void Toggle()
         {
             if (preparing) return;
             if (engine != null) { Stop(); return; }
+            StartTunnel(false);
+        }
+
+        async void StartTunnel(bool alternateAdapter)
+        {
+            usedAlternateAdapter = alternateAdapter;
             try
             {
                 var proxy = Profile.Parse(link.Text);
@@ -105,10 +113,12 @@ namespace DiscordTunnel
                 string selected = manual;
                 var prepared = await Task.Run(() =>
                 {
+                    bool ipv6 = full || Routing.HasIPv6Route();
+                    if (alternateAdapter && Routing.TunAddressInUse(ipv6))
+                        throw new System.IO.IOException("Адрес TUN занят другим интерфейсом. Остановите конфликтующий туннель и повторите подключение.");
                     Engine.Verify();
                     var clientsFound = DiscordClients.Find(selected);
-                    bool ipv6 = full || Routing.HasIPv6Route();
-                    string config = Routing.Build(proxy, clientsFound, rewrite, fullTun: full, httpPort: 0, ipv6Route: ipv6);
+                    string config = Routing.Build(proxy, clientsFound, rewrite, fullTun: full, httpPort: 0, ipv6Route: ipv6, alternateAdapter: alternateAdapter);
                     return new { Clients = clientsFound, Config = config,
                         Session = new SessionReport(clientsFound.ProcessPatterns(), !full && rewrite, full, ipv6) };
                 });
@@ -139,10 +149,32 @@ namespace DiscordTunnel
         void UpdateState()
         {
             if (engine == null) return;
+            if (waitingToRetry)
+            {
+                if (startup.ElapsedMilliseconds < 1800) return;
+                waitingToRetry = false;
+                timer.Stop();
+                engine.Dispose();
+                engine = null;
+                StartTunnel(true);
+                return;
+            }
             if (engine.Ended || (!engine.Ready && startup.Elapsed.TotalSeconds >= 25))
             {
                 string reason = engine.Ended ? "Код выхода " + engine.ExitCode + ". " + engine.Hint
                     : "За 25 секунд ядро не подтвердило запуск TUN.";
+                // ExitCode above drains redirected output before we inspect the final error.
+                if (!engine.Ready && engine.TunOpenConflict)
+                {
+                    if (!usedAlternateAdapter)
+                    {
+                        waitingToRetry = true;
+                        startup.Restart();
+                        SetStatus("Адаптер занят. Повторяем подключение с резервным именем…");
+                        return;
+                    }
+                    reason += " Остановите конфликтующий туннель и повторите подключение.";
+                }
                 Stop(reason);
                 SetStatus("Туннель остановлен. " + reason);
                 return;
@@ -167,6 +199,7 @@ namespace DiscordTunnel
 
         void Stop(string reason = "остановлен пользователем")
         {
+            waitingToRetry = false;
             timer.Stop();
             voice.Enabled = false;
             openClient.Enabled = false;

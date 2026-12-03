@@ -96,6 +96,19 @@ namespace DiscordTunnel
     {
         internal const string TunIPv4 = "172.29.251.1";
 
+        internal static bool TunAddressInUse(bool ipv6)
+        {
+            var ipv4Address = IPAddress.Parse(TunIPv4);
+            var ipv6Address = IPAddress.Parse("fd7a:73ef:42b1::1");
+            foreach (var nic in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) continue;
+                foreach (var address in nic.GetIPProperties().UnicastAddresses)
+                    if (address.Address.Equals(ipv4Address) || (ipv6 && address.Address.Equals(ipv6Address))) return true;
+            }
+            return false;
+        }
+
         internal static bool HasIPv6Route()
         {
             if (!Socket.OSSupportsIPv6) return false;
@@ -168,12 +181,12 @@ namespace DiscordTunnel
         }
 
         internal static string Build(JsonObject proxy, DiscordClients clients, bool voiceOn443 = false,
-            IEnumerable<Uri> recentGateways = null, bool fullTun = false, int? httpPort = null, bool? ipv6Route = null)
+            IEnumerable<Uri> recentGateways = null, bool fullTun = false, int? httpPort = null, bool? ipv6Route = null, bool alternateAdapter = false)
         {
             bool dualStack = fullTun || (ipv6Route ?? HasIPv6Route());
             var localDns = Json.Obj("type", "local", "tag", "regular-dns", "prefer_go", true);
             var remoteDns = Json.Obj("type", "https", "tag", "discord-dns", "server", "1.1.1.1", "detour", "proxy");
-            var tun = Json.Obj("type", "tun", "tag", "discord-tun", "interface_name", "DiscordTunnel",
+            var tun = Json.Obj("type", "tun", "tag", "discord-tun", "interface_name", alternateAdapter ? "DiscordTunnel-2" : "DiscordTunnel",
                 "address", dualStack ? new[] {TunIPv4 + "/30", "fd7a:73ef:42b1::1/126"} : new[] {TunIPv4 + "/30"},
                 "auto_route", true, "strict_route", fullTun, "dns_mode", fullTun ? "hijack" : "native",
                 "stack", fullTun ? "system" : "mixed", "mtu", fullTun ? 1500 : 1400);

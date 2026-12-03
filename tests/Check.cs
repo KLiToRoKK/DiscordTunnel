@@ -34,6 +34,11 @@ namespace DiscordTunnel
             string adapterError = SessionReport.ErrorKind("FATAL start inbound/tun: create adapter: access is denied (0x00000005)");
             if (!adapterError.Contains("недостаточно прав") || !adapterError.Contains("0x00000005"))
                 throw new Exception("Lost TUN start error");
+            if (!SessionReport.IsTunOpenConflict("FATAL start inbound/tun: open adapter: already exists") ||
+                SessionReport.IsTunOpenConflict("FATAL inbound/tun: create address: already exists") ||
+                SessionReport.IsTunOpenConflict("FATAL inbound/tun: create adapter: access denied") ||
+                SessionReport.IsTunOpenConflict("FATAL initialize outbound: address already in use"))
+                throw new Exception("Incorrect TUN retry classification");
             foreach (string slash in new[] {"", "/"})
             {
                 var profile = Profile.Parse("hysteria2://test%2Fpw@192.0.2.1:24443" + slash +

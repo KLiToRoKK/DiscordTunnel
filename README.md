@@ -2,7 +2,7 @@
 
 Discord Tunnel направляет сообщения и голосовые звонки настольного Discord через ваш прокси. В режиме **Только Discord** остальные приложения используют обычное подключение. При необходимости можно переключить туннель на **Весь ПК**.
 
-**[Скачать Discord Tunnel для Windows x64](https://github.com/KLiToRoKK/DiscordTunnel/releases/download/v0.1.0-beta.1/DiscordTunnel-Windows-x64.zip)** · [Описание бета-выпуска](https://github.com/KLiToRoKK/DiscordTunnel/releases/tag/v0.1.0-beta.1)
+**[Скачать Discord Tunnel для Windows x64](https://github.com/KLiToRoKK/DiscordTunnel/releases/download/v0.1.0-beta.2/DiscordTunnel-Windows-x64.zip)** · [Описание бета-выпуска](https://github.com/KLiToRoKK/DiscordTunnel/releases/tag/v0.1.0-beta.2)
 
 ## Первый запуск
 

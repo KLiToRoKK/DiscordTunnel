@@ -99,6 +99,9 @@ namespace DiscordTunnel
             {"нет маршрута", "no route"}, {"недостаточно прав", "insufficient permissions"},
             {"запуск адаптера TUN", "starting the TUN adapter"}, {"настройка маршрута TUN", "setting the TUN route"},
             {"назначение адреса TUN", "assigning the TUN address"}, {"открытие адаптера TUN", "opening the TUN adapter"},
+            {"Адаптер занят. Повторяем подключение с резервным именем…", "Adapter busy. Retrying with an alternate name…"},
+            {"Адрес TUN занят другим интерфейсом.", "Another interface is using the TUN address."},
+            {"Остановите конфликтующий туннель и повторите подключение.", "Stop the conflicting tunnel and reconnect."},
             {"ресурс уже занят", "resource already in use"}, {"ресурс не найден", "resource not found"},
             {"адаптер TUN", "TUN adapter"}, {"настройки прокси", "proxy settings"}, {"соединение закрыто", "connection closed"},
             {"ошибка ядра", "engine error"}, {"прокси", "proxy"}, {"напрямую", "direct"}, {"нет", "none"}

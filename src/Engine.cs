@@ -42,7 +42,7 @@ namespace DiscordTunnel
 
         Process child;
         IntPtr job;
-        internal volatile bool Ready;
+        internal volatile bool Ready, TunOpenConflict;
         internal volatile int HttpPort;
         internal volatile string Hint;
         internal readonly ProbeRoute Probe = new ProbeRoute();
@@ -117,7 +117,11 @@ namespace DiscordTunnel
             Probe.Observe(line);
             if (Session != null) Session.Observe(line);
             if (line.Contains("sing-box started")) Ready = true;
-            if (line.StartsWith("FATAL", StringComparison.Ordinal)) Hint = "Ядро: " + SessionReport.ErrorKind(line) + ".";
+            if (line.StartsWith("FATAL", StringComparison.Ordinal))
+            {
+                TunOpenConflict = SessionReport.IsTunOpenConflict(line);
+                Hint = "Ядро: " + SessionReport.ErrorKind(line) + ".";
+            }
             else if (line.Contains("certificate") && line.Contains("error")) Hint = "Проверьте сертификат и SNI сервера.";
             else if (line.StartsWith("ERROR", StringComparison.Ordinal) && (line.Contains("timeout") || line.Contains("connection refused")))
                 Hint = "Узел не ответил. Проверьте адрес, порт и доступность сервера.";

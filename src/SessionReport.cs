@@ -43,6 +43,18 @@ namespace DiscordTunnel
             ipv6 = tunIPv6;
         }
 
+        internal static bool IsTunOpenConflict(string line)
+        {
+            if (!line.StartsWith("FATAL", StringComparison.Ordinal)) return false;
+            string s = line.ToLowerInvariant();
+            bool tun = s.Contains("wintun") || s.Contains("inbound/tun");
+            bool opening = s.Contains("creat") || s.Contains("open") || s.Contains("setup interface");
+            bool occupied = s.Contains("already exists") || s.Contains("уже существует") ||
+                s.Contains("already in use") || s.Contains("0x000000b7");
+            return tun && opening && occupied && !s.Contains("route") && !s.Contains("address") &&
+                !s.Contains("маршрут") && !s.Contains("адрес");
+        }
+
         internal static string ErrorKind(string line)
         {
             string s = line.ToLowerInvariant();
@@ -54,7 +66,7 @@ namespace DiscordTunnel
                 else if (s.Contains("creat") || s.Contains("open") || s.Contains("setup interface")) stage = "открытие адаптера TUN";
                 string reason = "";
                 if (s.Contains("denied") || s.Contains("отказано") || s.Contains("privilege")) reason = "недостаточно прав";
-                else if (s.Contains("already exists") || s.Contains("уже существует") || s.Contains("already in use")) reason = "ресурс уже занят";
+                else if (s.Contains("already exists") || s.Contains("уже существует") || s.Contains("already in use") || s.Contains("0x000000b7")) reason = "ресурс уже занят";
                 else if (s.Contains("not found") || s.Contains("не найден") || s.Contains("cannot find")) reason = "ресурс не найден";
                 else if (s.Contains("timeout") || s.Contains("timed out") || s.Contains("истек") || s.Contains("истёк")) reason = "тайм-аут";
                 var code = Regex.Match(s, @"\b(?:0x[0-9a-f]{1,8}\b|(?:errno|win32 error|error code|код ошибки)\s*[:=]?\s*\d{1,10}\b)");
