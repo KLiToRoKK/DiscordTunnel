@@ -1,0 +1,229 @@
+using System;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace DiscordTunnel
+{
+    internal sealed partial class App : Form
+    {
+        readonly TextBox link = new TextBox();
+        readonly Label clients = new Label(), status = new Label(), detail = new Label();
+        readonly Button connect = new PulseButton(), browse = new PulseButton(), refresh = new PulseButton();
+        readonly Button voice = new PulseButton();
+        readonly Button openClient = new PulseButton();
+        readonly string reportFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "DiscordTunnel", "last-session.txt");
+        readonly CheckBox voice443 = new CheckBox();
+        readonly Label voiceResult = new Label();
+        readonly ToolTip paths = new ToolTip();
+        readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 400 };
+        readonly Stopwatch startup = new Stopwatch();
+        string manual;
+        DiscordClients detected;
+        Engine engine;
+        Engine checking;
+
+        internal App() : this(SavedProxy.PathName) {}
+
+        internal App(string savedLinkPath)
+        {
+            this.savedLinkPath = savedLinkPath;
+            BuildWindow();
+            InitializeTray();
+            InitializeLink();
+            openClient.Click += delegate
+            {
+                try { FindClients(); DiscordLaunch.Start(detected, manual, engine.HttpPort); }
+                catch (Exception ex) { MessageBox.Show(this, Local(ex.Message), T("Запуск Discord","Launch Discord")); }
+            };
+            refresh.Click += delegate { FindClients(); };
+            browse.Click += delegate { Browse(); };
+            connect.Click += delegate { Toggle(); };
+            voice.Click += async delegate
+            {
+                var active = engine;
+                if (active == null || !active.Ready || checking == active) return;
+                checking = active;
+                voice.Enabled = false;
+                SetVoice("Проверяем UDP и голосовой WebSocket…");
+                try
+                {
+                    string result = await Task.Run(() => VoiceCheck.Run(active.Probe, IPAddress.Parse(Routing.TunIPv4)));
+                    if (engine == active) SetVoice(result);
+                }
+                catch (Exception)
+                {
+                    if (engine == active) SetVoice("Не удалось завершить проверку голоса.");
+                }
+                finally { if (checking == active) checking = null; }
+            };
+            timer.Tick += delegate { UpdateState(); };
+            Shown += delegate { FindClients(); link.Focus(); };
+        }
+
+        void FindClients()
+        {
+            detected = DiscordClients.Find(manual);
+            RefreshClients();
+        }
+
+        void Browse()
+        {
+            using (var dialog = new OpenFileDialog { Filter = T("Клиент Discord","Discord client") + "|Discord.exe;DiscordPTB.exe;DiscordCanary.exe" })
+            {
+                if (dialog.ShowDialog(this) != DialogResult.OK) return;
+                manual = dialog.FileName;
+                FindClients();
+            }
+        }
+
+        bool preparing;
+
+        async void Toggle()
+        {
+            if (preparing) return;
+            if (engine != null) { Stop(); return; }
+            try
+            {
+                var proxy = Profile.Parse(link.Text);
+                editDelay.Stop();
+                CancelLinkCheck();
+                SaveLink();
+                linkState = LinkState.Pending;
+                activeCheckStarted = false;
+                preparing = true;
+                connect.Enabled = link.Enabled = browse.Enabled = refresh.Enabled = voice443.Enabled = selective.Enabled = fullTun.Enabled = false;
+                RenderLink();
+                SetStatus("Создаётся сетевой интерфейс…");
+                bool full = fullTun.Checked, rewrite = voice443.Checked;
+                string selected = manual;
+                var prepared = await Task.Run(() =>
+                {
+                    Engine.Verify();
+                    var clientsFound = DiscordClients.Find(selected);
+                    bool ipv6 = full || Routing.HasIPv6Route();
+                    string config = Routing.Build(proxy, clientsFound, rewrite, fullTun: full, httpPort: 0, ipv6Route: ipv6);
+                    return new { Clients = clientsFound, Config = config,
+                        Session = new SessionReport(clientsFound.ProcessPatterns(), !full && rewrite, full, ipv6) };
+                });
+                if (closing || IsDisposed) return;
+                detected = prepared.Clients;
+                RefreshClients();
+                engine = new Engine();
+                engine.Session = prepared.Session;
+                engine.Start(prepared.Config);
+                connect.Text = T("Выключить TUN","Disable TUN");
+                startup.Restart();
+                timer.Start();
+            }
+            catch (Exception ex)
+            {
+                if (closing || IsDisposed) return;
+                Stop("ошибка запуска");
+                SetStatus(ex is FormatException || ex is IOException || ex is System.ComponentModel.Win32Exception ?
+                    ex.Message : "Не удалось запустить ядро. Проверьте распаковку архива и права доступа.");
+            }
+            finally
+            {
+                preparing = false;
+                if (!closing && !IsDisposed) { connect.Enabled = true; RenderLink(); }
+            }
+        }
+
+        void UpdateState()
+        {
+            if (engine == null) return;
+            if (engine.Ended || (!engine.Ready && startup.Elapsed.TotalSeconds >= 25))
+            {
+                string reason = engine.Ended ? "Код выхода " + engine.ExitCode + ". " + engine.Hint
+                    : "За 25 секунд ядро не подтвердило запуск TUN.";
+                Stop(reason);
+                SetStatus("Туннель остановлен. " + reason);
+                return;
+            }
+            if (engine.Ready)
+            {
+                if (!activeCheckStarted && engine.HttpPort > 0) { activeCheckStarted = true; StartLinkCheck(); }
+                voice.Enabled = checking != engine;
+                openClient.Enabled = !fullTun.Checked && engine.HttpPort > 0;
+                SetStatus((fullTun.Checked ? "Полный TUN включён для всего ПК. " : "TUN включён для Discord. ") +
+                    (engine.Hint ?? (fullTun.Checked ? "Запустите Discord обычным способом." : "Для HTTP-прокси запустите клиент кнопкой «Открыть Discord».")));
+            }
+        }
+
+        string CurrentReport(string state)
+        {
+            string result = engine.Session.Summary(state);
+            if (voiceMessage.StartsWith("UDP:", StringComparison.Ordinal))
+                result += Environment.NewLine + "Отдельная проверка приложения:" + Environment.NewLine + voiceMessage;
+            return result;
+        }
+
+        void Stop(string reason = "остановлен пользователем")
+        {
+            timer.Stop();
+            voice.Enabled = false;
+            openClient.Enabled = false;
+            if (engine != null)
+            {
+                CancelLinkCheck();
+                linkState = LinkState.Pending;
+                engine.Dispose();
+                string previousReport = CurrentReport(reason);
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(reportFile));
+                    File.WriteAllText(reportFile, previousReport);
+                }
+                catch (IOException) {}
+                catch (UnauthorizedAccessException) {}
+                engine = null;
+                RenderLink();
+            }
+            SetVoice("");
+            link.Enabled = browse.Enabled = refresh.Enabled = selective.Enabled = fullTun.Enabled = true;
+            voice443.Enabled = !fullTun.Checked;
+            connect.Text = T("Включить TUN","Enable TUN");
+            SetStatus("Туннель выключен.");
+        }
+
+        [STAThread]
+        static void Main()
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            bool first;
+            using (var mutex = new Mutex(true, @"Local\DiscordTunnel.UI.1", out first))
+            {
+                if (first)
+                {
+                    using (var reopen = new EventWaitHandle(false, EventResetMode.AutoReset, ReopenEvent))
+                    using (var app = new App())
+                    {
+                        using (var ui = new WindowsFormsSynchronizationContext())
+                        {
+                            var wait = ThreadPool.RegisterWaitForSingleObject(reopen,
+                                delegate { ui.Post(delegate { app.RestoreWindow(); }, null); }, null, Timeout.Infinite, false);
+                            try { Application.Run(app); }
+                            finally { wait.Unregister(null); }
+                        }
+                    }
+                }
+                else
+                {
+                    try { using (var reopen = EventWaitHandle.OpenExisting(ReopenEvent)) reopen.Set(); }
+                    catch (WaitHandleCannotBeOpenedException)
+                    {
+                        MessageBox.Show(Language.ReadEnglish() ? "Discord Tunnel is already running." : "Discord Tunnel уже запущен.", "Discord Tunnel");
+                    }
+                }
+            }
+        }
+    }
+}
