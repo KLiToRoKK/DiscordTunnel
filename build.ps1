@@ -22,7 +22,10 @@ if (!(Test-Path -LiteralPath (Join-Path $engine 'sing-box.exe'))) { throw 'Pass 
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $sources = (Get-ChildItem -Path (Join-Path $project 'src\*.cs')).FullName
 $icon = Join-Path $project 'src\Pulse.ico'
-& $compiler /nologo /codepage:65001 /target:winexe /optimize+ /platform:x64 "/win32icon:$icon" "/resource:$icon,DiscordTunnel.Pulse.ico" "/win32manifest:$project\src\app.manifest" "/out:$target\DiscordTunnel.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.Security.dll $sources
+$appIcons = foreach ($file in Get-ChildItem -Path (Join-Path $project 'src\icons\*.png')) {
+    "/resource:$($file.FullName),DiscordTunnel.$($file.Name)"
+}
+& $compiler /nologo $appIcons /codepage:65001 /target:winexe /optimize+ /platform:x64 "/win32icon:$icon" "/resource:$icon,DiscordTunnel.Pulse.ico" "/win32manifest:$project\src\app.manifest" "/out:$target\DiscordTunnel.exe" /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll /r:System.Security.dll $sources
 if ($LASTEXITCODE -ne 0) { throw 'Compiler failed.' }
 Copy-Item -LiteralPath (Join-Path $project 'README.md') -Destination $target -Force
 Copy-Item -LiteralPath (Join-Path $project 'docs') -Destination $target -Recurse -Force

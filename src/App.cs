@@ -42,7 +42,7 @@ namespace DiscordTunnel
                 try { FindClients(); DiscordLaunch.Start(detected, manual, engine.HttpPort); }
                 catch (Exception ex) { MessageBox.Show(this, Local(ex.Message), T("Запуск Discord","Launch Discord")); }
             };
-            refresh.Click += delegate { FindClients(); };
+            refresh.Click += delegate { FindClients(); ScanApps(); };
             browse.Click += delegate { Browse(); };
             connect.Click += delegate { Toggle(); };
             voice.Click += async delegate
@@ -111,6 +111,7 @@ namespace DiscordTunnel
                 SetStatus("Создаётся сетевой интерфейс…");
                 bool full = fullTun.Checked, rewrite = voice443.Checked;
                 string selected = manual;
+                var additional = choices.Where(c => !full && c.Checked).Select(c => c.App).ToArray();
                 var prepared = await Task.Run(() =>
                 {
                     bool ipv6 = full || Routing.HasIPv6Route();
@@ -118,7 +119,14 @@ namespace DiscordTunnel
                         throw new System.IO.IOException("Адрес TUN занят другим интерфейсом. Остановите конфликтующий туннель и повторите подключение.");
                     Engine.Verify();
                     var clientsFound = DiscordClients.Find(selected);
-                    string config = Routing.Build(proxy, clientsFound, rewrite, fullTun: full, httpPort: 0, ipv6Route: ipv6, alternateAdapter: alternateAdapter);
+                    var patterns = additional.SelectMany(app =>
+                    {
+                        var files = app.Find();
+                        if (files.Length == 0)
+                            throw new IOException(app.Name + " — приложение не найдено. Проверьте выбор в настройках.");
+                        return app.Patterns(files);
+                    }).Distinct().ToArray();
+                    string config = Routing.Build(proxy, clientsFound, rewrite, fullTun: full, httpPort: 0, ipv6Route: ipv6, alternateAdapter: alternateAdapter, extraApps: patterns);
                     return new { Clients = clientsFound, Config = config,
                         Session = new SessionReport(clientsFound.ProcessPatterns(), !full && rewrite, full, ipv6) };
                 });
@@ -184,7 +192,9 @@ namespace DiscordTunnel
                 if (!activeCheckStarted && engine.HttpPort > 0) { activeCheckStarted = true; StartLinkCheck(); }
                 voice.Enabled = checking != engine;
                 openClient.Enabled = !fullTun.Checked && engine.HttpPort > 0;
-                SetStatus((fullTun.Checked ? "Полный TUN включён для всего ПК. " : "TUN включён для Discord. ") +
+                string mode = fullTun.Checked ? "Полный TUN включён для всего ПК. " :
+                    choices.Any(c => c.Checked) ? "TUN включён для Discord и выбранных приложений. " : "TUN включён для Discord. ";
+                SetStatus(mode +
                     (engine.Hint ?? (fullTun.Checked ? "Запустите Discord обычным способом." : "Для HTTP-прокси запустите клиент кнопкой «Открыть Discord».")));
             }
         }

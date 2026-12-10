@@ -9,13 +9,13 @@ $null = New-Item -ItemType Directory -Path $stage
 try {
     Copy-Item -LiteralPath (Join-Path $project 'portable\engine') -Destination $stage -Recurse
     $runner = Join-Path $stage 'TunRouteTest.exe'
-    $sources = foreach ($name in 'Profile','Routing','SessionReport','Engine','VoiceCheck','DiscordLaunch') {
+    $sources = foreach ($name in 'Profile','TunnelApp','Routing','SessionReport','Engine','VoiceCheck','DiscordLaunch') {
         Join-Path $project "src\$name.cs"
     }
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     & $compiler /nologo /codepage:65001 /platform:x64 /target:winexe /r:System.Web.Extensions.dll "/out:$runner" $sources (Join-Path $PSScriptRoot 'WindowsTun.cs')
     if ($LASTEXITCODE -ne 0) { throw 'Test compile failed.' }
-    foreach ($name in 'Discord.exe','Control.exe') { Copy-Item -LiteralPath $runner -Destination (Join-Path $stage $name) }
+    foreach ($name in 'Discord.exe','chrome.exe','Control.exe') { Copy-Item -LiteralPath $runner -Destination (Join-Path $stage $name) }
     $null = New-Item -ItemType Directory -Path (Join-Path $stage 'app-1.2.3\modules') -Force
     Copy-Item -LiteralPath $runner -Destination (Join-Path $stage 'app-1.2.3\Discord.exe')
     Copy-Item -LiteralPath $runner -Destination (Join-Path $stage 'app-1.2.3\modules\audio_effects_helper.exe')
@@ -23,7 +23,7 @@ try {
     Get-Content -LiteralPath (Join-Path $stage 'result.txt') -Encoding UTF8
     if ($p.ExitCode -ne 0) { throw 'Windows TUN test failed.' }
 } finally {
-    foreach ($name in 'result.txt','app-1.2.3\modules\audio_effects_helper.exe','app-1.2.3\modules','app-1.2.3\Discord.exe','app-1.2.3','Discord.exe','Control.exe','TunRouteTest.exe','engine\sing-box.exe','engine\libcronet.dll','engine\LICENSE','engine','.') {
+    foreach ($name in 'result.txt','app-1.2.3\modules\audio_effects_helper.exe','app-1.2.3\modules','app-1.2.3\Discord.exe','app-1.2.3','Discord.exe','chrome.exe','Control.exe','TunRouteTest.exe','engine\sing-box.exe','engine\libcronet.dll','engine\LICENSE','engine','.') {
         $file = if ($name -eq '.') { $stage } else { Join-Path $stage $name }
         if (Test-Path -LiteralPath $file) {
             if ([IO.Directory]::Exists($file)) { [IO.Directory]::Delete($file, $false) }

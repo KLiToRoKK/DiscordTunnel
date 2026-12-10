@@ -153,8 +153,10 @@ namespace DiscordTunnel
                     Start(receiver, Serializer.Serialize(server));
                     var clients = DiscordClients.Find(null);
                     clients.Add(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, @"app-1.2.3\Discord.exe"));
+                    var browser = TunnelApp.Catalog.Single(app => app.Name == "Chrome");
+                    var selectedPaths = browser.Patterns(new[] {Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"chrome.exe")}).ToArray();
                     var conf = Serializer.Deserialize<Obj>(Routing.Build(Profile.Parse("vless://"+id+"@127.0.0.1:"+proxyPort),
-                        clients, false, new[] {new Uri("wss://"+VoiceName)}, full, 0));
+                        clients, false, new[] {new Uri("wss://"+VoiceName)}, full, 0, extraApps: selectedPaths));
                     var tun = (Obj)((IList)conf["inbounds"])[0];
                     tun["interface_name"] = "DiscordRouteTest";
                     tun["address"] = new[] {"172.30.249.1/30"};
@@ -176,15 +178,16 @@ namespace DiscordTunnel
                     client.Session = new SessionReport(clients.ProcessPatterns(), false, full);
                     Start(client, Serializer.Serialize(conf));
                     var replies = new[] {
-                        Task.Run(() => { for (int i=0;i<(full ? 2 : 4);i++) using (var c = tcp.AcceptTcpClient()) using (var s = c.GetStream()) {
+                        Task.Run(() => { for (int i=0;i<(full ? 2 : 5);i++) using (var c = tcp.AcceptTcpClient()) using (var s = c.GetStream()) {
                             var bytes = new BinaryReader(s).ReadBytes(16); s.Write(bytes,0,bytes.Length);
-                            if (!full && i==3 && s.ReadByte()!=93) throw new Exception("Missing HTTP client receipt"); } }),
-                        Task.Run(() => { for (int i=0;i<(full ? 3 : 2);i++) {
+                            if (!full && i==4 && s.ReadByte()!=93) throw new Exception("Missing HTTP client receipt"); } }),
+                        Task.Run(() => { for (int i=0;i<3;i++) {
                             var peer = new IPEndPoint(IPAddress.Any,0); var bytes=udp.Receive(ref peer); udp.Send(bytes,bytes.Length,peer); } })
                     };
                     foreach (var net in new[] {"tcp","udp"})
                     {
                         if (Call("Control.exe",net) != full) throw new Exception("Incorrect control route for "+net);
+                        if (!full && !Call("chrome.exe",net)) throw new Exception("Extra browser route failed via "+net);
                         if (!Call("Discord.exe",net)) throw new Exception("Discord fixture failed via "+net);
                     }
                     if (!Call(@"app-1.2.3\Discord.exe","spawn-helper")) throw new Exception("Discord child UDP round trip failed");

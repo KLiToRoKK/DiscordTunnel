@@ -14,6 +14,7 @@ namespace DiscordTunnel
         readonly Button ru = new Button(), en = new Button(), settings = new Button();
         readonly RadioButton selective = new RadioButton(), fullTun = new RadioButton();
         readonly Label proxyLabel = new Label(), modeLabel = new Label();
+        readonly PulseHeader hero = new PulseHeader {Height = 148};
         bool expanded;
         bool english = Language.ReadEnglish();
         string statusMessage = "Туннель выключен.", voiceMessage = "";
@@ -90,7 +91,6 @@ namespace DiscordTunnel
             foreach (var b in new ButtonBase[] {ru,en,settings,selective,fullTun,connect,voice,checkLink,openClient,refresh,browse})
                 Pulse.Style(b);
 
-            var hero = new PulseHeader {Height = 148};
             var languages = Pair(ru,en,50,26);
             languages.SetBounds(400,10,84,26);
             hero.Controls.Add(languages);
@@ -148,15 +148,14 @@ namespace DiscordTunnel
                 expanded = !expanded;
                 options.Visible = expanded;
                 RefreshText();
-                int targetHeight = (expanded ? 637 : 549) * hero.Height / 148;
-                int available = Screen.FromControl(this).WorkingArea.Height - (Height - ClientSize.Height);
-                ClientSize = new Size(ClientSize.Width, Math.Min(targetHeight, available));
+                FitWindow();
             };
             AddRow(layout,Pair(clients,settings,71,31),new Padding(22,0,22,2));
             Column(options);
             AddRow(options,Pair(refresh,browse,50,32),new Padding(0,3,0,2));
             voice443.AutoSize = true;
             AddRow(options,voice443,new Padding(0,4,0,6));
+            BuildAppsMenu();
             AddRow(layout,options,new Padding(22,0,22,0));
             options.Visible = false;
 
@@ -164,7 +163,7 @@ namespace DiscordTunnel
             selective.Appearance = fullTun.Appearance = Appearance.Button;
             selective.TextAlign = fullTun.TextAlign = ContentAlignment.MiddleCenter;
             selective.Checked = true;
-            fullTun.CheckedChanged += delegate {voice443.Enabled = engine == null && !fullTun.Checked; RefreshMode();};
+            fullTun.CheckedChanged += delegate {voice443.Enabled = engine == null && !fullTun.Checked; RefreshMode(); RefreshApps();};
             AddRow(layout,Pair(selective,fullTun,50,35),new Padding(22,0,22,12));
             connect.Height = 42;
             connect.Font = new Font(Font,FontStyle.Bold);
@@ -216,7 +215,7 @@ namespace DiscordTunnel
             paths.SetToolTip(clearLink, clearLink.AccessibleName);
             RenderLink();
             modeLabel.Text = T("Маршрутизация","Routing");
-            selective.Text = T("Только Discord","Discord only");
+            RefreshApps();
             fullTun.Text = T("Весь ПК","Entire PC");
             paths.SetToolTip(fullTun,T("Весь трафик ПК через выбранный прокси.","Route all PC traffic through the selected proxy."));
             voice443.Text = T("Голосовой WebSocket через порт 443","Voice WebSocket on port 443");

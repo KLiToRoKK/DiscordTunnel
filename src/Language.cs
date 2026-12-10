@@ -102,6 +102,10 @@ namespace DiscordTunnel
             {"Адаптер занят. Повторяем подключение с резервным именем…", "Adapter busy. Retrying with an alternate name…"},
             {"Адрес TUN занят другим интерфейсом.", "Another interface is using the TUN address."},
             {"Остановите конфликтующий туннель и повторите подключение.", "Stop the conflicting tunnel and reconnect."},
+            {"Не удалось проверить приложения. Нажмите «Найти снова».", "Could not detect applications. Click Scan again."},
+            {"Не удалось сохранить список приложений.", "Could not save app selection."},
+            {"приложение не найдено. Проверьте выбор в настройках.", "app not found. Check your selection in Settings."},
+            {"TUN включён для Discord и выбранных приложений.", "TUN is active for Discord and selected apps."},
             {"ресурс уже занят", "resource already in use"}, {"ресурс не найден", "resource not found"},
             {"адаптер TUN", "TUN adapter"}, {"настройки прокси", "proxy settings"}, {"соединение закрыто", "connection closed"},
             {"ошибка ядра", "engine error"}, {"прокси", "proxy"}, {"напрямую", "direct"}, {"нет", "none"}

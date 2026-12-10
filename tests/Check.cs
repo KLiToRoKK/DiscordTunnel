@@ -56,6 +56,17 @@ namespace DiscordTunnel
                 if (!Equals(tls["server_name"], "www.example.com") || !Equals(profile["server"], "node.example"))
                     throw new Exception("Incorrect REALITY SNI or server hostname");
             }
+            var extra = TunnelApp.Catalog.SelectMany(app => app.Patterns(app.Find())).Distinct().ToArray();
+            foreach (var app in TunnelApp.Catalog)
+            {
+                string[] files = app.Find();
+                var appRules = app.Patterns(files).Select(pattern => new Regex(pattern)).ToArray();
+                if (files.Any(path => !appRules.Any(rule => rule.IsMatch(path))))
+                    throw new Exception("Missing desktop app route: " + app.Name);
+                if (appRules.Any(rule => rule.IsMatch(@"C:\Other\language_server.exe") ||
+                    rule.IsMatch(@"C:\Other\ChatGPT.exe") || rule.IsMatch(@"C:\Other\chrome.exe")))
+                    throw new Exception("Foreign application matched");
+            }
             foreach (var link in new[] {
                 markdown + realityQuery,
                 "hysteria2://test@192.0.2.1:24443?obfs=salamander&obfs-password=sample&sni=192.0.2.1&insecure=1#HY2-test",
@@ -68,7 +79,7 @@ namespace DiscordTunnel
                 "hysteria://127.0.0.1:443?protocol=udp&auth=pw&peer=test.example&upmbps=20&downmbps=50&obfs=xplus&obfsParam=pw"
             })
             {
-                string config = Routing.Build(Profile.Parse(link), clients);
+                string config = Routing.Build(Profile.Parse(link), clients, extraApps: extra);
                 var info = new ProcessStartInfo(args[0], "check --disable-color -c stdin") {
                     UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
                     RedirectStandardError = true, RedirectStandardOutput = true

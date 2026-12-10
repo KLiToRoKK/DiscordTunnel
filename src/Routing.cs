@@ -60,7 +60,7 @@ namespace DiscordTunnel
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
         static extern uint GetShortPathName(string path, StringBuilder result, int length);
 
-        static string DirectoryPattern(string path)
+        internal static string DirectoryPattern(string path)
         {
             // Windows can report the image path with individual components in DOS 8.3 form.
             var shortPath = new StringBuilder(32768);
@@ -181,7 +181,7 @@ namespace DiscordTunnel
         }
 
         internal static string Build(JsonObject proxy, DiscordClients clients, bool voiceOn443 = false,
-            IEnumerable<Uri> recentGateways = null, bool fullTun = false, int? httpPort = null, bool? ipv6Route = null, bool alternateAdapter = false)
+            IEnumerable<Uri> recentGateways = null, bool fullTun = false, int? httpPort = null, bool? ipv6Route = null, bool alternateAdapter = false, string[] extraApps = null)
         {
             bool dualStack = fullTun || (ipv6Route ?? HasIPv6Route());
             var localDns = Json.Obj("type", "local", "tag", "regular-dns", "prefer_go", true);
@@ -200,6 +200,7 @@ namespace DiscordTunnel
                 return Serialize(tun, proxy, globalRoute, globalDns, httpPort);
             }
             var processes = clients.ProcessPatterns();
+            var dnsProcesses = extraApps == null ? processes : processes.Concat(extraApps).ToArray();
             string appPath = System.Reflection.Assembly.GetEntryAssembly().Location;
             var discordDomains = new[] {"discord.com", "discord.gg", "discordapp.com", "discordapp.net",
                 "discord.media", "discordcdn.com", "discord.gift", "discordstatus.com", "discordapp.io"};
@@ -209,7 +210,7 @@ namespace DiscordTunnel
                 remoteDns
             }, "rules", new[] {
                 Json.Obj("domain_suffix", "discord.media", "query_type", "A", "action", "route", "server", "voice-names"),
-                Json.Obj("process_path_regex", processes, "action", "route", "server", "discord-dns"),
+                Json.Obj("process_path_regex", dnsProcesses, "action", "route", "server", "discord-dns"),
                 Json.Obj("domain_suffix", discordDomains, "action", "route", "server", "discord-dns")
             }, "final", "regular-dns");
             // The desktop client may receive a nonstandard HTTPS port in its voice endpoint.
@@ -239,8 +240,11 @@ namespace DiscordTunnel
             }
             // The TUN's own DNS addresses are handled by sing-box. Other applications can
             // also address their chosen DNS server directly, including through another interface.
-            rules.Add(Json.Obj("port", 53, "process_path_regex", processes, "action", "hijack-dns"));
+            rules.Add(Json.Obj("port", 53, "process_path_regex", dnsProcesses, "action", "hijack-dns"));
             rules.Add(Json.Obj("port", 53, "process_path", appPath, "action", "hijack-dns"));
+            // Additional apps use their own TCP/UDP route without the Discord voice port overrides.
+            if (extraApps != null && extraApps.Length > 0)
+                rules.Add(Json.Obj("process_path_regex", extraApps, "action", "route", "outbound", "proxy"));
             // With no port rewrite a known Discord TCP flow already has its final route.
             // Foreign FakeIP destinations still need the TLS hostname for recovery.
             if (!voiceOn443)
