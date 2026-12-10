@@ -14,10 +14,10 @@ Discord Tunnel routes Discord desktop messages and voice calls through your prox
 
 ![Starting Discord Tunnel with a sample link in the Russian interface](media/startup.gif)
 
-## Add Chrome to the Discord tunnel
+## Add an app to the Discord tunnel
 
 1. Turn off TUN if it is running. With **Discord only** selected, open **Settings → Add to TUN**.
-2. Select **Chrome**. The routing button changes to **Discord + Chrome**. The app remembers your selection between launches.
+2. Select the app you want to add, for example **Chrome**. The routing button changes to **Discord + Chrome**. The app remembers your selection between launches.
 3. Click **Enable TUN**. All Chrome windows, tabs, and profiles now use the same proxy as Discord. Restart Chrome if an existing tab keeps using an earlier connection.
 
 ![Selecting Chrome in Settings and confirming the Discord + Chrome route in the Russian interface](media/add-chrome.gif)
