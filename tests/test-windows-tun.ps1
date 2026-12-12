@@ -9,7 +9,7 @@ $null = New-Item -ItemType Directory -Path $stage
 try {
     Copy-Item -LiteralPath (Join-Path $project 'portable\engine') -Destination $stage -Recurse
     $runner = Join-Path $stage 'TunRouteTest.exe'
-    $sources = foreach ($name in 'Profile','TunnelApp','Routing','SessionReport','Engine','VoiceCheck','DiscordLaunch') {
+    $sources = foreach ($name in 'Profile','TunnelApp','Routing','SessionReport','Engine','VoiceCheck','DiscordLaunch','ProxyCheck') {
         Join-Path $project "src\$name.cs"
     }
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'

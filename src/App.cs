@@ -84,6 +84,7 @@ namespace DiscordTunnel
         }
 
         bool preparing;
+        ProxyCheck.Connectivity connectivity;
 
         bool usedAlternateAdapter, waitingToRetry;
 
@@ -110,6 +111,8 @@ namespace DiscordTunnel
                 RenderLink();
                 SetStatus("Создаётся сетевой интерфейс…");
                 bool full = fullTun.Checked, rewrite = voice443.Checked;
+                if (!alternateAdapter) connectivity = ProxyCheck.Connectivity.Unknown;
+                if (full && !alternateAdapter) SetStatus("Проверяем IPv6 через прокси…");
                 string selected = manual;
                 var additional = choices.Where(c => !full && c.Checked).Select(c => c.App).ToArray();
                 var prepared = await Task.Run(() =>
@@ -118,6 +121,7 @@ namespace DiscordTunnel
                     if (alternateAdapter && Routing.TunAddressInUse(ipv6))
                         throw new System.IO.IOException("Адрес TUN занят другим интерфейсом. Остановите конфликтующий туннель и повторите подключение.");
                     Engine.Verify();
+                    var support = full && !alternateAdapter ? ProxyCheck.DetectConnectivity(proxy) : connectivity;
                     var clientsFound = DiscordClients.Find(selected);
                     var patterns = additional.SelectMany(app =>
                     {
@@ -126,11 +130,13 @@ namespace DiscordTunnel
                             throw new IOException(app.Name + " — приложение не найдено. Проверьте выбор в настройках.");
                         return app.Patterns(files);
                     }).Distinct().ToArray();
-                    string config = Routing.Build(proxy, clientsFound, rewrite, fullTun: full, httpPort: 0, ipv6Route: ipv6, alternateAdapter: alternateAdapter, extraApps: patterns);
-                    return new { Clients = clientsFound, Config = config,
+                    string config = Routing.Build(proxy, clientsFound, rewrite, fullTun: full, httpPort: 0, ipv6Route: ipv6, alternateAdapter: alternateAdapter, extraApps: patterns,
+                        ipv4Dns: support == ProxyCheck.Connectivity.IPv4Only);
+                    return new { Support = support, Clients = clientsFound, Config = config,
                         Session = new SessionReport(clientsFound.ProcessPatterns(), !full && rewrite, full, ipv6) };
                 });
                 if (closing || IsDisposed) return;
+                connectivity = prepared.Support;
                 detected = prepared.Clients;
                 RefreshClients();
                 engine = new Engine();
@@ -189,19 +195,38 @@ namespace DiscordTunnel
             }
             if (engine.Ready)
             {
-                if (!activeCheckStarted && engine.HttpPort > 0) { activeCheckStarted = true; StartLinkCheck(); }
+                if (!activeCheckStarted && (fullTun.Checked || engine.HttpPort > 0)) { activeCheckStarted = true; StartLinkCheck(); }
                 voice.Enabled = checking != engine;
                 openClient.Enabled = !fullTun.Checked && engine.HttpPort > 0;
-                string mode = fullTun.Checked ? "Полный TUN включён для всего ПК. " :
-                    choices.Any(c => c.Checked) ? "TUN включён для Discord и выбранных приложений. " : "TUN включён для Discord. ";
-                SetStatus(mode +
-                    (engine.Hint ?? (fullTun.Checked ? "Запустите Discord обычным способом." : "Для HTTP-прокси запустите клиент кнопкой «Открыть Discord».")));
+                if (fullTun.Checked)
+                {
+                    SetStatus(FullStatus());
+                    return;
+                }
+                string mode = choices.Any(c => c.Checked) ? "TUN включён для Discord и выбранных приложений. " : "TUN включён для Discord. ";
+                SetStatus(mode + (engine.Hint ?? "Для HTTP-прокси запустите клиент кнопкой «Открыть Discord»."));
+            }
+        }
+
+        string FullStatus()
+        {
+            switch (linkState)
+            {
+                case LinkState.Online: return connectivity == ProxyCheck.Connectivity.IPv4Only ?
+                    "Весь ПК: HTTPS работает. DNS использует только IPv4." : "Весь ПК: проверка HTTPS через TUN прошла.";
+                case LinkState.WrongRoute: return "Маршрут через TUN не подтверждён. Проверьте другие VPN и повторите проверку.";
+                case LinkState.DnsFailed: return "DNS не смог найти адреса проверочных сайтов.";
+                case LinkState.Failed: return "TUN запущен, но выход по HTTPS не подтверждён.";
+                default: return "Проверяем системный маршрут и HTTPS…";
             }
         }
 
         string CurrentReport(string state)
         {
             string result = engine.Session.Summary(state);
+            if (fullTun.Checked) result += Environment.NewLine + "IPv6 probe: " + connectivity;
+            if (fullTun.Checked && activeCheckStarted)
+                result += Environment.NewLine + (linkState == LinkState.Testing ? "Проверка TUN не завершена." : FullStatus());
             if (voiceMessage.StartsWith("UDP:", StringComparison.Ordinal))
                 result += Environment.NewLine + "Отдельная проверка приложения:" + Environment.NewLine + voiceMessage;
             return result;
@@ -216,9 +241,9 @@ namespace DiscordTunnel
             if (engine != null)
             {
                 CancelLinkCheck();
-                linkState = LinkState.Pending;
                 engine.Dispose();
                 string previousReport = CurrentReport(reason);
+                linkState = LinkState.Pending;
                 try
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(reportFile));

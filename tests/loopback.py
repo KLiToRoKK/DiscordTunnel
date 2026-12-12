@@ -61,7 +61,7 @@ def echo_udp(listener):
     listener.sendto(data, addr)
 
 
-def test(protocol, cert, key, encoding=None):
+def test(protocol, cert, key, encoding=None, full=False):
     port = free_port(socket.SOCK_STREAM if protocol == "vless" else socket.SOCK_DGRAM)
     entrance = free_port(socket.SOCK_STREAM)
     inbound = dict(type=protocol, listen=host, listen_port=port)
@@ -84,14 +84,15 @@ def test(protocol, cert, key, encoding=None):
             inbound.update(obfs=dict(type="salamander", password="test/obfs"))
             link = f"hy2://localtest@localhost:{port}/?security=tls&obfs-password=test%2Fobfs&allowInsecure=1#local"
 
-    client = json.loads(subprocess.check_output([emitter], input=(link + "\n").encode()))
+    client = json.loads(subprocess.check_output([emitter] + (["--full"] if full else []), input=(link + "\n").encode()))
     if protocol == "vless":
         expected = {None: "xudp", "auto": "xudp", "XUDP": "xudp", "packet": "packetaddr",
                     "packetaddr": "packetaddr", "none": "", "": ""}
         assert client["outbounds"][0]["packet_encoding"] == expected[encoding]
-    assert client["route"]["final"] == "direct"
+    assert client["route"]["final"] == ("proxy" if full else "direct")
     tun = client["inbounds"][0]
-    assert tun["auto_route"] and not tun["strict_route"] and tun["dns_mode"] == "native"
+    assert tun["auto_route"] and tun["strict_route"] == full
+    assert tun["dns_mode"] == ("hijack" if full else "native")
     assert tun["address"][0] == "172.29.251.1/30"
     client["inbounds"] = [dict(type="direct", listen=host, listen_port=entrance)]
     payload = os.urandom(32)
@@ -102,10 +103,14 @@ def test(protocol, cert, key, encoding=None):
         udp.bind((host, dest))
         for func, sock in [(echo_tcp, tcp), (echo_udp, udp)]:
             threading.Thread(target=func, args=(sock,), daemon=True).start()
-        client["route"] = dict(default_domain_resolver="regular-dns", rules=[dict(action="route", outbound="proxy",
-                                         override_address=host, override_port=dest)])
-        client["dns"] = dict(servers=[client["dns"]["servers"][0]])
-        with run_box(dict(inbounds=[inbound])), run_box(client):
+        if full:
+            # Replace only the Windows adapter. Keep the application's route and DNS policy.
+            client["inbounds"][0].update(override_address=host, override_port=dest)
+        else:
+            client["route"] = dict(default_domain_resolver="regular-dns", rules=[dict(action="route", outbound="proxy",
+                                             override_address=host, override_port=dest)])
+            client["dns"] = dict(servers=[client["dns"]["servers"][0]])
+        with run_box(dict(inbounds=[inbound])), run_box(client) as logs:
             with socket.create_connection((host, entrance), 6) as probe:
                 probe.sendall(payload)
                 assert probe.makefile("rb").read(len(payload)) == payload
@@ -113,10 +118,36 @@ def test(protocol, cert, key, encoding=None):
                 probe.settimeout(6)
                 probe.sendto(payload, (host, entrance))
                 assert probe.recv(1024) == payload
-    print(f"{protocol} {encoding!r}: TCP and UDP loopback echo OK")
+            if full:
+                assert any("[proxy]: outbound connection to" in line for line in logs)
+                assert any("[proxy]: outbound packet connection to" in line for line in logs)
+                assert not any("[direct]: outbound" in line for line in logs)
+    print(f"{protocol} {encoding!r} full={full}: TCP and UDP loopback echo OK")
+
+
+def test_dns_fallback():
+    # The upstream always has both records. Only the fallback should suppress AAAA.
+    link = b"vless://22e9394c-f675-4be3-a61a-8656bc5ac33e@127.0.0.1:443\n"
+    for mode in ["--full", "--full4"]:
+        config = json.loads(subprocess.check_output([emitter, mode], input=link))
+        port = free_port(socket.SOCK_DGRAM)
+        config["inbounds"] = [dict(type="direct", network="udp", listen=host,
+                                   listen_port=port, override_address="192.0.2.1", override_port=53)]
+        config["dns"]["servers"][-1] = dict(type="hosts", tag="discord-dns",
+            predefined={"dual.test": ["192.0.2.12", "2001:db8::12"]})
+        with run_box(config), socket.socket(type=socket.SOCK_DGRAM) as probe:
+            probe.settimeout(3)
+            for kind in (1, 28):
+                query = bytes.fromhex("123401000001000000000000") + b"\x04dual\x04test\0" + bytes([0, kind, 0, 1])
+                probe.sendto(query, (host, port))
+                reply = probe.recv(1024)
+                assert reply[:2] == query[:2] and reply[3] & 15 == 0
+                assert int.from_bytes(reply[6:8], "big") == (0 if mode == "--full4" and kind == 28 else 1)
+    print("Dual-stack DNS and IPv4-only fallback OK")
 
 
 if __name__ == "__main__":
+    test_dns_fallback()
     pem = subprocess.check_output([str(core), "generate", "tls-keypair", "localhost"],
                                   stderr=subprocess.STDOUT).decode()
     cert = re.search(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", pem, re.S).group()
@@ -125,3 +156,5 @@ if __name__ == "__main__":
         test("vless", cert, key, encoding)
     for name in ["hysteria2", "hysteria"]:
         test(name, cert, key)
+    for name in ["vless", "hysteria2", "hysteria"]:
+        test(name, cert, key, full=True)

@@ -159,7 +159,9 @@ namespace DiscordTunnel
                         clients, false, new[] {new Uri("wss://"+VoiceName)}, full, 0, extraApps: selectedPaths));
                     var tun = (Obj)((IList)conf["inbounds"])[0];
                     tun["interface_name"] = "DiscordRouteTest";
-                    tun["address"] = new[] {"172.30.249.1/30"};
+                    if (full && Routing.TunAddressInUse(false))
+                        throw new Exception("Close the existing Discord Tunnel before this test.");
+                    tun["address"] = new[] {(full ? Routing.TunIPv4 : "172.30.249.1") + "/30"};
                     tun["route_address"] = new[] {Target+"/32", "198.18.240.0/24"};
                     if (!Equals(tun["strict_route"],full) || !Equals(tun["dns_mode"],full ? "hijack" : "native"))
                         throw new Exception("Incorrect Windows DNS policy");
@@ -177,6 +179,19 @@ namespace DiscordTunnel
                     route["rules"] = rules;
                     client.Session = new SessionReport(clients.ProcessPatterns(), false, full);
                     Start(client, Serializer.Serialize(conf));
+                    if (full)
+                    {
+                        var peer = new IPEndPoint(IPAddress.Parse(Target), 19017);
+                        if (client.HttpPort != 0 || !SpinWait.SpinUntil(() => ProxyCheck.UsesTun(peer), 2500))
+                            throw new Exception("Full-mode check must use the Windows route without HTTP proxy");
+                        ProxyCheck.GuardRoute(null, peer, 0);
+                        try
+                        {
+                            ProxyCheck.GuardRoute(null, new IPEndPoint(IPAddress.Loopback, 443), 0);
+                            throw new Exception("Direct route accepted");
+                        }
+                        catch (ProxyCheck.RouteMismatch) {}
+                    }
                     var replies = new[] {
                         Task.Run(() => { for (int i=0;i<(full ? 2 : 5);i++) using (var c = tcp.AcceptTcpClient()) using (var s = c.GetStream()) {
                             var bytes = new BinaryReader(s).ReadBytes(16); s.Write(bytes,0,bytes.Length);

@@ -12,7 +12,7 @@ namespace DiscordTunnel
     internal sealed partial class App
     {
         readonly string savedLinkPath;
-        enum LinkState { Empty, Pending, Invalid, Testing, Online, Failed }
+        enum LinkState { Empty, Pending, Invalid, Testing, Online, Failed, WrongRoute, DnsFailed }
         readonly Button clearLink = new Button();
         readonly Button checkLink = new PulseButton();
         readonly Label linkHealth = new Label();
@@ -101,7 +101,8 @@ namespace DiscordTunnel
             if (protocol == "HYSTERIA2") protocol = "Hysteria 2";
             if (protocol == "HYSTERIA") protocol = "Hysteria";
             int port = engine == null ? 0 : engine.HttpPort;
-            if (engine != null && (!engine.Ready || port == 0)) return;
+            bool full = engine != null && fullTun.Checked;
+            if (engine != null && (!engine.Ready || (!full && port == 0))) return;
             var pending = new CancellationTokenSource();
             linkCheck = pending;
             pending.CancelAfter(24000);
@@ -109,13 +110,16 @@ namespace DiscordTunnel
             RenderLink();
             try
             {
-                string result = await Task.Run(() => port == 0 ? ProxyCheck.BeforeConnect(profile,pending.Token) :
+                string result = await Task.Run(() => full ? ProxyCheck.ViaTun(pending.Token) :
+                    port == 0 ? ProxyCheck.BeforeConnect(profile,pending.Token) :
                     ProxyCheck.ViaPort(port,pending.Token));
                 if (!closing && linkCheck == pending) {country = result; linkState = LinkState.Online;}
             }
-            catch (Exception)
+            catch (Exception ex)
             {
-                if (!closing && linkCheck == pending) linkState = LinkState.Failed;
+                if (!closing && linkCheck == pending)
+                    linkState = ex is ProxyCheck.RouteMismatch ? LinkState.WrongRoute :
+                        ex is ProxyCheck.DnsFailure ? LinkState.DnsFailed : LinkState.Failed;
             }
             finally
             {
@@ -137,6 +141,10 @@ namespace DiscordTunnel
                     text = T("Проверяем выход…","Checking exit…"); color = Color.Khaki; break;
                 case LinkState.Online:
                     text = ProxyCheck.Country(country,english); color = Color.FromArgb(118,228,174); break;
+                case LinkState.WrongRoute:
+                    text = T("Проверьте маршрут TUN","Check TUN routing"); color = Color.LightSalmon; break;
+                case LinkState.DnsFailed:
+                    text = T("Ошибка DNS","DNS failed"); color = Color.LightSalmon; break;
                 case LinkState.Failed:
                     text = T("Связь не подтверждена","Connection unconfirmed"); color = Color.LightSalmon; break;
                 default:

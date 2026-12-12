@@ -95,11 +95,12 @@ namespace DiscordTunnel
     internal static class Routing
     {
         internal const string TunIPv4 = "172.29.251.1";
+        internal const string TunIPv6 = "fd7a:73ef:42b1::1";
 
         internal static bool TunAddressInUse(bool ipv6)
         {
             var ipv4Address = IPAddress.Parse(TunIPv4);
-            var ipv6Address = IPAddress.Parse("fd7a:73ef:42b1::1");
+            var ipv6Address = IPAddress.Parse(TunIPv6);
             foreach (var nic in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
             {
                 if (nic.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) continue;
@@ -172,22 +173,35 @@ namespace DiscordTunnel
             return Json.Obj("type","http","tag","discord-http","listen","127.0.0.1","listen_port",port);
         }
 
-        internal static string ProbeConfig(JsonObject proxy)
+        // Use literal destinations on the remote side. The hostname remains the TLS identity.
+        internal static readonly Dictionary<string,string> FamilyTargets = new Dictionary<string,string> {
+            {"one.one.one.one","2606:4700:4700::1111"}, {"dns.google","2001:4860:4860::8888"},
+            {"cloudflare-dns.com","1.1.1.1"}
+        };
+
+        internal static string ProbeConfig(JsonObject proxy, bool testFamilies = false)
         {
+            var rules = new List<JsonObject>();
+            if (testFamilies)
+                foreach (var target in FamilyTargets)
+                    rules.Add(Json.Obj("inbound","discord-http","network","tcp","port",443,
+                        "domain",target.Key,"action","route","outbound","proxy","override_address",target.Value));
+            else rules.Add(CheckRoute());
+            rules.Add(Json.Obj("action","reject"));
             return new JavaScriptSerializer().Serialize(Json.Obj("inbounds", new[] {HttpListener(0)},
                 "outbounds", new[] {proxy}, "dns", Json.Obj("servers", new[] {Json.Obj("type","local","tag","bootstrap","prefer_go",true)}),
-                "route", Json.Obj("default_domain_resolver","bootstrap","rules",new[] {CheckRoute(),Json.Obj("action","reject")}),
+                "route", Json.Obj("default_domain_resolver","bootstrap","rules",rules),
                 "log", Json.Obj("level","info")));
         }
 
         internal static string Build(JsonObject proxy, DiscordClients clients, bool voiceOn443 = false,
-            IEnumerable<Uri> recentGateways = null, bool fullTun = false, int? httpPort = null, bool? ipv6Route = null, bool alternateAdapter = false, string[] extraApps = null)
+            IEnumerable<Uri> recentGateways = null, bool fullTun = false, int? httpPort = null, bool? ipv6Route = null, bool alternateAdapter = false, string[] extraApps = null, bool ipv4Dns = false)
         {
             bool dualStack = fullTun || (ipv6Route ?? HasIPv6Route());
             var localDns = Json.Obj("type", "local", "tag", "regular-dns", "prefer_go", true);
             var remoteDns = Json.Obj("type", "https", "tag", "discord-dns", "server", "1.1.1.1", "detour", "proxy");
             var tun = Json.Obj("type", "tun", "tag", "discord-tun", "interface_name", alternateAdapter ? "DiscordTunnel-2" : "DiscordTunnel",
-                "address", dualStack ? new[] {TunIPv4 + "/30", "fd7a:73ef:42b1::1/126"} : new[] {TunIPv4 + "/30"},
+                "address", dualStack ? new[] {TunIPv4 + "/30", TunIPv6 + "/126"} : new[] {TunIPv4 + "/30"},
                 "auto_route", true, "strict_route", fullTun, "dns_mode", fullTun ? "hijack" : "native",
                 "stack", fullTun ? "system" : "mixed", "mtu", fullTun ? 1500 : 1400);
             if (fullTun)
@@ -195,9 +209,12 @@ namespace DiscordTunnel
                 var globalRoute = Json.Obj("auto_detect_interface", true, "default_domain_resolver", "regular-dns",
                     "find_process", true, "rules", new[] {Json.Obj("port", 53, "action", "hijack-dns")}, "final", "proxy");
                 var globalDns = Json.Obj("servers", new[] {localDns, remoteDns}, "final", "discord-dns");
-                if (httpPort.HasValue) globalRoute["rules"] = new[] {CheckRoute(),
-                    Json.Obj("inbound","discord-http","action","reject"), Json.Obj("port",53,"action","hijack-dns")};
-                return Serialize(tun, proxy, globalRoute, globalDns, httpPort);
+                // Return NODATA for AAAA without changing adapter addresses or the final route.
+                if (ipv4Dns) globalDns["rules"] = new[] {
+                    Json.Obj("query_type","AAAA","action","predefined","rcode","NOERROR")
+                };
+                // In full mode the check uses the same Windows route as other applications.
+                return Serialize(tun, proxy, globalRoute, globalDns);
             }
             var processes = clients.ProcessPatterns();
             var dnsProcesses = extraApps == null ? processes : processes.Concat(extraApps).ToArray();

@@ -12,7 +12,7 @@ namespace DiscordTunnel
         {
             internal bool Discord, Probe, Gateway, Udp, Counted, VoiceCounted, Failed;
             internal bool ForeignFake, RecoveryCounted, Http, HttpCounted;
-            internal bool Edge, EdgeCounted, EdgeFailed;
+            internal bool Edge, EdgeCounted, EdgeFailed, Tun, TunCounted;
             internal int Route = -1;
         }
 
@@ -22,6 +22,7 @@ namespace DiscordTunnel
         readonly Queue<string> order = new Queue<string>();
         readonly int[,] totals = new int[2,2];
         readonly int[] gateways = new int[2];
+        readonly int[,] tunFlows = new int[2,2];
         readonly int[,] edgeFlows = new int[2,2];
         string edgeError = "нет";
         readonly DateTime started = DateTime.UtcNow;
@@ -87,6 +88,8 @@ namespace DiscordTunnel
 
         internal void Observe(string line)
         {
+            bool tun = fullTun && (line.Contains("inbound/tun[discord-tun]: inbound connection from ") ||
+                line.Contains("inbound/tun[discord-tun]: inbound packet connection from "));
             bool owner = line.Contains("router: found process path: ");
             bool outbound = line.Contains("]: outbound ") && line.Contains("outbound/");
             bool error = line.StartsWith("ERROR", StringComparison.Ordinal);
@@ -98,18 +101,19 @@ namespace DiscordTunnel
             {
                 if (line.StartsWith("FATAL", StringComparison.Ordinal)) fatal = ErrorKind(line);
                 if (error && line.Contains("dns:") && voice) proxyDnsErrors++;
-                if (!owner && !outbound && !error && !voice && !foreign && !http) return;
+                if (!tun && !owner && !outbound && !error && !voice && !foreign && !http) return;
                 var match = connection.Match(line);
                 if (!match.Success) return;
                 string id = match.Groups[1].Value;
                 Flow f;
                 if (!flows.TryGetValue(id, out f))
                 {
-                    if (!owner && !voice && !foreign && !http) return;
+                    if (!tun && !owner && !voice && !foreign && !http) return;
                     if (order.Count == 2048) flows.Remove(order.Dequeue());
                     flows[id] = f = new Flow();
                     order.Enqueue(id);
                 }
+                f.Tun |= tun;
                 if (owner)
                 {
                     string path = line.Substring(line.IndexOf("router: found process path: ", StringComparison.Ordinal) + "router: found process path: ".Length).Trim();
@@ -135,6 +139,11 @@ namespace DiscordTunnel
                         if (voice) recovered++; else unresolved++;
                         f.RecoveryCounted = true;
                     }
+                }
+                if (f.Route >= 0 && f.Tun && !f.TunCounted)
+                {
+                    tunFlows[f.Udp ? 1 : 0, f.Route]++;
+                    f.TunCounted = true;
                 }
                 if (f.Route >= 0 && f.Discord && !f.Counted)
                 {
@@ -174,7 +183,9 @@ namespace DiscordTunnel
                         (ipv6.HasValue ? (ipv6.Value ? " (IPv4 и IPv6)" : " (IPv4)") : ""),
                     "Голосовой шлюз через локальный HTTP CONNECT, запросов: " + voiceConnectRequests,
                     "Начало UTC " + started.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture),
-                    "Состояние: " + state,
+                    "Состояние: " + state + (fullTun ?
+                        Environment.NewLine + "TUN TCP, прокси / напрямую: " + tunFlows[0,0] + " / " + tunFlows[0,1] +
+                        Environment.NewLine + "TUN UDP, прокси / напрямую: " + tunFlows[1,0] + " / " + tunFlows[1,1] : ""),
                     "Перенос WebSocket на 443: " + (port443 ? "включён" : "выключен"),
                     "Discord TCP, прокси / напрямую: " + totals[0,0] + " / " + totals[0,1],
                     "Discord UDP, прокси / напрямую: " + totals[1,0] + " / " + totals[1,1],

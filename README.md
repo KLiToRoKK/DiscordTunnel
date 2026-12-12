@@ -4,7 +4,15 @@
 
 Discord Tunnel направляет сообщения и голосовые звонки настольного Discord через ваш прокси. По умолчанию туннель работает только для Discord. К нему можно добавить **Google Chrome**, **Microsoft Edge**, а также настольные приложения **Codex** и **Antigravity**. Остальные программы в выборочном режиме подключаются напрямую.
 
-**[Скачать Discord Tunnel для Windows x64](https://github.com/KLiToRoKK/DiscordTunnel/releases/download/v0.1.0-beta.3/DiscordTunnel-Windows-x64.zip)** · [Описание бета-выпуска](https://github.com/KLiToRoKK/DiscordTunnel/releases/tag/v0.1.0-beta.3)
+**[Скачать Discord Tunnel для Windows x64](https://github.com/KLiToRoKK/DiscordTunnel/releases/download/v0.1.0-beta.4/DiscordTunnel-Windows-x64.zip)** · [Описание бета-выпуска](https://github.com/KLiToRoKK/DiscordTunnel/releases/tag/v0.1.0-beta.4)
+
+## Что изменилось в режиме «Весь ПК» в бете 4
+
+- **Автоматический выбор IPv4.** Перед подключением Discord Tunnel проверяет IPv4 и IPv6 через ваш прокси. Если IPv4 работает, а обе проверки IPv6 не прошли, встроенный DNS до конца сеанса выдаёт только IPv4-адреса. При следующем подключении проверка повторится.
+- **Проверка подключения через Windows.** После запуска TUN приложение проверяет системный маршрут и открывает проверочный сайт по HTTPS. Если проверка не прошла, статус поможет отличить проблему с маршрутом от ошибки DNS или HTTPS.
+- **Диагностика для всех приложений.** После отключения в `%LOCALAPPDATA%\DiscordTunnel\last-session.txt` можно посмотреть результат проверки и общие счётчики TCP и UDP.
+
+TUN продолжает перехватывать IPv6. Программы с собственным защищённым DNS или сохранёнными адресами всё ещё могут обращаться по IPv6. В выборочном режиме порядок подключения не изменился.
 
 ## Первый запуск
 

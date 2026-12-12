@@ -4,7 +4,15 @@
 
 Discord Tunnel routes Discord desktop messages and voice calls through your proxy. By default, only Discord uses the tunnel. You can also add **Google Chrome**, **Microsoft Edge**, and the desktop versions of **Codex** and **Antigravity**. Other apps connect directly in selective mode.
 
-**[Download for Windows x64](https://github.com/KLiToRoKK/DiscordTunnel/releases/download/v0.1.0-beta.3/DiscordTunnel-Windows-x64.zip)** · [Beta release notes](https://github.com/KLiToRoKK/DiscordTunnel/releases/tag/v0.1.0-beta.3)
+**[Download for Windows x64](https://github.com/KLiToRoKK/DiscordTunnel/releases/download/v0.1.0-beta.4/DiscordTunnel-Windows-x64.zip)** · [Beta release notes](https://github.com/KLiToRoKK/DiscordTunnel/releases/tag/v0.1.0-beta.4)
+
+## What changed in Entire PC mode in beta 4
+
+- **Automatic IPv4 fallback.** Before connecting, Discord Tunnel tests IPv4 and IPv6 through your proxy. If IPv4 works and both IPv6 checks fail, the built-in DNS resolver returns only IPv4 addresses for the rest of the session. The app repeats the tests each time you connect.
+- **Windows connection check.** Once TUN starts, the app checks the system route and contacts a test site over HTTPS. Separate status messages help distinguish routing problems from DNS or HTTPS failures.
+- **Diagnostics for all apps.** After disconnecting, open `%LOCALAPPDATA%\DiscordTunnel\last-session.txt` to see the check result and combined TCP and UDP counts.
+
+TUN still captures IPv6 traffic. Apps with their own secure DNS or cached addresses may still attempt IPv6 connections. Selective mode connects as before.
 
 ## Getting started
 

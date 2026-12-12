@@ -12,6 +12,11 @@ namespace DiscordTunnel
         static void Main(string[] args)
         {
             var clients = DiscordClients.Find(null);
+            if (args.Length == 1 && (args[0] == "--full" || args[0] == "--full4"))
+            {
+                Console.WriteLine(Routing.Build(Profile.Parse(Console.ReadLine()), clients, fullTun: true, httpPort: 0, ipv4Dns: args[0] == "--full4"));
+                return;
+            }
             if (args.Length == 2 && args[0] == "--http")
             {
                 Console.WriteLine(Routing.Build(Profile.Parse(Console.ReadLine()), clients, false, new Uri[0], false, Int32.Parse(args[1])));
@@ -22,6 +27,16 @@ namespace DiscordTunnel
                 Console.WriteLine(Routing.Build(Profile.Parse(Console.ReadLine()), clients, args.Length == 0));
                 return;
             }
+            var session = new SessionReport(new string[0], false, true);
+            session.Observe("INFO [11 0ms] inbound/tun[discord-tun]: inbound connection from 172.29.251.1:3344");
+            session.Observe("INFO [11 1ms] outbound/vless[proxy]: outbound connection to unit.test:443");
+            session.Observe("INFO [11 2ms] outbound/vless[proxy]: outbound connection to unit.test:443");
+            session.Observe("INFO [12 1ms] inbound/tun[discord-tun]: inbound packet connection from 172.29.251.1:3345");
+            session.Observe("INFO [12 2ms] outbound/direct[direct]: outbound packet connection to unit.test:443");
+            session.Observe("INFO [13 1ms] outbound/vless[proxy]: outbound connection to dns.test:443");
+            if (!session.Summary("test").Contains("TUN TCP, прокси / напрямую: 1 / 0") ||
+                !session.Summary("test").Contains("TUN UDP, прокси / напрямую: 0 / 1"))
+                throw new Exception("Full TUN flow counters");
             string id = "22e9394c-f675-4be3-a61a-8656bc5ac33e";
             string vless = "vless://" + id + "@127.0.0.1:443?";
             string address = id + "@192.0.2.1";
@@ -79,19 +94,30 @@ namespace DiscordTunnel
                 "hysteria://127.0.0.1:443?protocol=udp&auth=pw&peer=test.example&upmbps=20&downmbps=50&obfs=xplus&obfsParam=pw"
             })
             {
-                string config = Routing.Build(Profile.Parse(link), clients, extraApps: extra);
-                var info = new ProcessStartInfo(args[0], "check --disable-color -c stdin") {
-                    UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
-                    RedirectStandardError = true, RedirectStandardOutput = true
-                };
-                using (var p = Process.Start(info))
+                foreach (int mode in new[] {0, 1, 2})
                 {
-                    byte[] bytes = Encoding.UTF8.GetBytes(config);
-                    p.StandardInput.BaseStream.Write(bytes, 0, bytes.Length);
-                    p.StandardInput.BaseStream.Close();
-                    string error = p.StandardError.ReadToEnd();
-                    p.WaitForExit();
-                    if (p.ExitCode != 0) throw new Exception(error);
+                    bool full = mode != 0;
+                    string config = Routing.Build(Profile.Parse(link), clients, fullTun: full, httpPort: 0, extraApps: extra, ipv4Dns: mode == 2);
+                    if (config.Contains("\"action\":\"predefined\"") != (mode == 2) ||
+                        (full && !config.Contains("fd7a:73ef:42b1::1/126")))
+                        throw new Exception("Incorrect IPv4 fallback or IPv6 interception");
+                    if (full && (config.Contains("discord-http") || config.Contains("process_path") ||
+                        !config.Contains("\"final\":\"proxy\"") || !config.Contains("\"strict_route\":true") ||
+                        !config.Contains("\"final\":\"discord-dns\"")))
+                        throw new Exception("Full TUN routing policy changed");
+                    var info = new ProcessStartInfo(args[0], "check --disable-color -c stdin") {
+                        UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
+                        RedirectStandardError = true, RedirectStandardOutput = true
+                    };
+                    using (var p = Process.Start(info))
+                    {
+                        byte[] bytes = Encoding.UTF8.GetBytes(config);
+                        p.StandardInput.BaseStream.Write(bytes, 0, bytes.Length);
+                        p.StandardInput.BaseStream.Close();
+                        string error = p.StandardError.ReadToEnd();
+                        p.WaitForExit();
+                        if (p.ExitCode != 0) throw new Exception(error);
+                    }
                 }
             }
             foreach (var link in new[] {markdown.Replace("mailto:" + address, "mailto:" + id + "@192.0.2.2") + realityQuery, vless + "type=xhttp", vless + "security=reality", vless + "type=tcp&type=ws",
@@ -113,7 +139,7 @@ namespace DiscordTunnel
             foreach (string file in clients.Files)
                 if (!rules.Any(r => r.IsMatch(file))) throw new Exception("Discord not matched");
             if (rules.Any(r => r.IsMatch(@"C:\Apps\Other\Update.exe"))) throw new Exception("Foreign updater matched");
-            Console.WriteLine("9 valid configurations, 9 invalid profiles, process rules OK. Detected Discord executables: " + clients.Files.Count);
+            Console.WriteLine("27 valid configurations (selective, full, IPv4 DNS), 9 invalid profiles, process rules OK. Detected Discord executables: " + clients.Files.Count);
         }
     }
 }
