@@ -97,6 +97,64 @@ namespace DiscordTunnel
         internal const string TunIPv4 = "172.29.251.1";
         internal const string TunIPv6 = "fd7a:73ef:42b1::1";
 
+        const string Primary = "DiscordTunnel";
+
+        internal static string ChooseAdapter(IEnumerable<string> existing, string recent, string failed)
+        {
+            var busy = new HashSet<string>(existing, StringComparer.OrdinalIgnoreCase);
+            if (recent != null) busy.Add(recent);
+            if (failed != null) busy.Add(failed);
+            if (!busy.Contains(Primary)) return Primary;
+            for (int n = 2; ; n++)
+            {
+                string candidate = Primary + "-" + n.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                if (!busy.Contains(candidate)) return candidate;
+            }
+        }
+
+        // Windows can keep a stopped device registered long after it disappears from
+        // the active route table. Read names only, never remove another adapter.
+        internal static string AvailableAdapter(string recent, string failed)
+        {
+            var names = new List<string>();
+            try
+            {
+                foreach (var nic in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+                    names.Add(nic.Name);
+                using (var devices = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
+                    @"SYSTEM\CurrentControlSet\Enum\SWD\Wintun"))
+                {
+                    if (devices != null)
+                    {
+                        foreach (string instance in devices.GetSubKeyNames())
+                        {
+                            Guid id;
+                            if (!Guid.TryParse(instance, out id)) continue;
+                            string path = @"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Network\{4d36e972-e325-11ce-bfc1-08002be10318}\"
+                                + id.ToString("B") + @"\Connection";
+                            string name = Microsoft.Win32.Registry.GetValue(path, "Name", null) as string;
+                            if (name != null) names.Add(name);
+                        }
+                    }
+                }
+            }
+            catch (IOException) {}
+            catch (UnauthorizedAccessException) {}
+            catch (System.Security.SecurityException) {}
+            return ChooseAdapter(names, recent, failed);
+        }
+
+        internal static bool WaitForRelease(bool ipv6, int timeoutMs)
+        {
+            var elapsed = Stopwatch.StartNew();
+            do
+            {
+                if (!TunAddressInUse(ipv6)) return true;
+                System.Threading.Thread.Sleep(100);
+            } while (elapsed.ElapsedMilliseconds < timeoutMs);
+            return !TunAddressInUse(ipv6);
+        }
+
         internal static bool TunAddressInUse(bool ipv6)
         {
             var ipv4Address = IPAddress.Parse(TunIPv4);
@@ -195,14 +253,15 @@ namespace DiscordTunnel
         }
 
         internal static string Build(JsonObject proxy, DiscordClients clients, bool voiceOn443 = false,
-            IEnumerable<Uri> recentGateways = null, bool fullTun = false, int? httpPort = null, bool? ipv6Route = null, bool alternateAdapter = false, string[] extraApps = null, bool ipv4Dns = false)
+            IEnumerable<Uri> recentGateways = null, bool fullTun = false, int? httpPort = null, bool? ipv6Route = null, string adapterName = Primary, string[] extraApps = null, bool ipv4Dns = false, bool browserDns = false)
         {
+            bool strictDns = fullTun || browserDns;
             bool dualStack = fullTun || (ipv6Route ?? HasIPv6Route());
             var localDns = Json.Obj("type", "local", "tag", "regular-dns", "prefer_go", true);
             var remoteDns = Json.Obj("type", "https", "tag", "discord-dns", "server", "1.1.1.1", "detour", "proxy");
-            var tun = Json.Obj("type", "tun", "tag", "discord-tun", "interface_name", alternateAdapter ? "DiscordTunnel-2" : "DiscordTunnel",
+            var tun = Json.Obj("type", "tun", "tag", "discord-tun", "interface_name", adapterName,
                 "address", dualStack ? new[] {TunIPv4 + "/30", TunIPv6 + "/126"} : new[] {TunIPv4 + "/30"},
-                "auto_route", true, "strict_route", fullTun, "dns_mode", fullTun ? "hijack" : "native",
+                "auto_route", true, "strict_route", strictDns, "dns_mode", strictDns ? "hijack" : "native",
                 "stack", fullTun ? "system" : "mixed", "mtu", fullTun ? 1500 : 1400);
             if (fullTun)
             {
@@ -229,7 +288,7 @@ namespace DiscordTunnel
                 Json.Obj("domain_suffix", "discord.media", "query_type", "A", "action", "route", "server", "voice-names"),
                 Json.Obj("process_path_regex", dnsProcesses, "action", "route", "server", "discord-dns"),
                 Json.Obj("domain_suffix", discordDomains, "action", "route", "server", "discord-dns")
-            }, "final", "regular-dns");
+            }, "final", browserDns ? "discord-dns" : "regular-dns");
             // The desktop client may receive a nonstandard HTTPS port in its voice endpoint.
             // Identify the gateway by TLS SNI even when the client connected to a cached IP.
             var voicePorts = new[] {443, 2053, 2083, 2087, 2096, 8443};
@@ -255,10 +314,13 @@ namespace DiscordTunnel
                 rules.Add(Json.Obj("inbound", "discord-http", "domain_suffix", discordDomains, "action", "route", "outbound", "proxy"));
                 rules.Add(Json.Obj("inbound", "discord-http", "action", "reject"));
             }
-            // The TUN's own DNS addresses are handled by sing-box. Other applications can
-            // also address their chosen DNS server directly, including through another interface.
-            rules.Add(Json.Obj("port", 53, "process_path_regex", dnsProcesses, "action", "hijack-dns"));
-            rules.Add(Json.Obj("port", 53, "process_path", appPath, "action", "hijack-dns"));
+            // Windows DNS Client may own the socket instead of the requesting browser.
+            if (browserDns) rules.Add(Json.Obj("port", 53, "action", "hijack-dns"));
+            else
+            {
+                rules.Add(Json.Obj("port", 53, "process_path_regex", dnsProcesses, "action", "hijack-dns"));
+                rules.Add(Json.Obj("port", 53, "process_path", appPath, "action", "hijack-dns"));
+            }
             // Additional apps use their own TCP/UDP route without the Discord voice port overrides.
             if (extraApps != null && extraApps.Length > 0)
                 rules.Add(Json.Obj("process_path_regex", extraApps, "action", "route", "outbound", "proxy"));

@@ -4,15 +4,14 @@
 
 Discord Tunnel routes Discord desktop messages and voice calls through your proxy. By default, only Discord uses the tunnel. You can also add **Google Chrome**, **Microsoft Edge**, and the desktop versions of **Codex** and **Antigravity**. Other apps connect directly in selective mode.
 
-**[Download for Windows x64](https://github.com/KLiToRoKK/DiscordTunnel/releases/download/v0.1.0-beta.4/DiscordTunnel-Windows-x64.zip)** · [Beta release notes](https://github.com/KLiToRoKK/DiscordTunnel/releases/tag/v0.1.0-beta.4)
+**[Download for Windows x64](https://github.com/KLiToRoKK/DiscordTunnel/releases/download/v0.1.0-beta.5/DiscordTunnel-Windows-x64.zip)** · [Beta release notes](https://github.com/KLiToRoKK/DiscordTunnel/releases/tag/v0.1.0-beta.5)
 
-## What changed in Entire PC mode in beta 4
+## What's new in beta 5
 
-- **Automatic IPv4 fallback.** Before connecting, Discord Tunnel tests IPv4 and IPv6 through your proxy. If IPv4 works and both IPv6 checks fail, the built-in DNS resolver returns only IPv4 addresses for the rest of the session. The app repeats the tests each time you connect.
-- **Windows connection check.** Once TUN starts, the app checks the system route and contacts a test site over HTTPS. Separate status messages help distinguish routing problems from DNS or HTTPS failures.
-- **Diagnostics for all apps.** After disconnecting, open `%LOCALAPPDATA%\DiscordTunnel\last-session.txt` to see the check result and combined TCP and UDP counts.
-
-TUN still captures IPv6 traffic. Apps with their own secure DNS or cached addresses may still attempt IPv6 connections. Selective mode connects as before.
+- **Quick reconnects.** Fixed an “adapter in use” error when turning TUN back on. The app waits for the address to become available and picks a free adapter name.
+- **Startup controls.** Use **Cancel startup** while the engine starts. **Disable TUN** appears once the tunnel is ready.
+- **DNS for Chrome and Edge.** Selecting either browser routes system DNS for the entire PC through the proxy until you turn TUN off. Other traffic from unselected apps still connects directly. Local network names may stop resolving.
+- **Diagnostics.** **Test voice** shows the time taken for a second STUN request over UDP and the WebSocket upgrade response. These timings can differ from your Discord channel ping. The report now includes TUN startup times, the adapter name, and Chrome and DNS counters.
 
 ## Getting started
 
@@ -33,6 +32,16 @@ TUN still captures IPv6 traffic. Apps with their own secure DNS or cached addres
 You can select several apps at once. **Discord + 2** means two additional apps are selected. Hover over the button to see their names. If an app is missing, launch it and run the scan again.
 
 To return to Discord alone, turn off TUN and clear all checkboxes. **Entire PC** routes all apps through the proxy and disables the app list.
+
+Selecting Chrome or Edge routes system DNS for all apps through the proxy while TUN is active. Other connections from unselected apps remain direct. Local network names may stop resolving.
+
+## Entire PC mode
+
+- **Automatic IPv4 fallback.** Before connecting, Discord Tunnel tests IPv4 and IPv6 through your proxy. If IPv4 works and both IPv6 checks fail, the built-in DNS resolver returns only IPv4 addresses for the rest of the session. The app repeats the tests each time you connect.
+- **Windows connection check.** Once TUN starts, the app checks the system route and contacts a test site over HTTPS. Separate status messages help distinguish routing problems from DNS or HTTPS failures.
+- **Diagnostics for all apps.** After disconnecting, open `%LOCALAPPDATA%\DiscordTunnel\last-session.txt` to see the check result and combined TCP and UDP counts.
+
+TUN still captures IPv6 traffic. Apps with their own secure DNS or cached addresses may still attempt IPv6 connections.
 
 ## Beta features
 

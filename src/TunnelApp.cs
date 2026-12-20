@@ -10,6 +10,7 @@ namespace DiscordTunnel
     internal sealed class TunnelApp
     {
         internal readonly string Name;
+        internal bool IsBrowser { get { return Name == "Chrome" || Name == "Edge"; } }
         readonly string executable;
         readonly string relativePath;
 

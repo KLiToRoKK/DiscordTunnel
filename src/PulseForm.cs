@@ -204,6 +204,14 @@ namespace DiscordTunnel
             Pulse.SelectedButton(fullTun, fullTun.Checked);
         }
 
+        void RefreshConnectText(bool disconnecting = false)
+        {
+            connect.Text = disconnecting || stopping != null ? T("Отключаем TUN…","Disconnecting TUN…") :
+                engine == null ? T("Включить TUN","Enable TUN") :
+                waitingToRetry || !engine.Ready ? T("Отменить запуск","Cancel startup") :
+                T("Выключить TUN","Disable TUN");
+        }
+
         void RefreshText()
         {
             RefreshTrayMenu();
@@ -226,7 +234,7 @@ namespace DiscordTunnel
             paths.SetToolTip(openClient,T("Запустить Discord через локальный HTTP-прокси. Голосовой UDP идёт через TUN.",
                 "Launch Discord through the local HTTP proxy. Voice UDP uses TUN."));
             voice.Text = T("Проверить голос","Test voice");
-            connect.Text = engine == null ? T("Включить TUN","Enable TUN") : T("Выключить TUN","Disable TUN");
+            RefreshConnectText();
             RefreshClients();
             SetStatus(statusMessage);
             SetVoice(voiceMessage);

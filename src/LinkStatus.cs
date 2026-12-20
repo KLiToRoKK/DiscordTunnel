@@ -123,7 +123,11 @@ namespace DiscordTunnel
             }
             finally
             {
-                if (linkCheck == pending) linkCheck = null;
+                if (linkCheck == pending)
+                {
+                    if (engine != null && activeCheckStarted && exitCheckMs < 0) exitCheckMs = launch.ElapsedMilliseconds;
+                    linkCheck = null;
+                }
                 pending.Dispose();
                 if (!closing && !IsDisposed) RenderLink();
             }
@@ -156,9 +160,15 @@ namespace DiscordTunnel
             paths.SetToolTip(linkHealth,linkHealth.AccessibleName);
             clearLink.Visible = link.TextLength > 0 && link.Enabled;
             checkLink.Text = T("Проверить","Check proxy");
-            checkLink.Enabled = !closing && !preparing && link.TextLength != 0 && linkState != LinkState.Testing && (engine == null || engine.Ready);
+            checkLink.Enabled = !closing && stopping == null && !preparing && link.TextLength != 0 && linkState != LinkState.Testing && (engine == null || engine.Ready);
+            RenderDetail();
+        }
+
+        void RenderDetail()
+        {
             detail.Text = storageError ? T("Не удалось прочитать или сохранить ссылку в профиле Windows.",
                 "Could not read or save the link in your Windows profile.") :
+                BrowserDns ? T("Системный DNS всего ПК через прокси при включённом TUN.", "TUN will route system DNS for all apps through the proxy.") :
                 T("Ссылка сохраняется с шифрованием Windows.", "Link saved with Windows encryption.");
         }
     }

@@ -94,6 +94,11 @@ def test(protocol, cert, key, encoding=None, full=False):
     assert tun["auto_route"] and tun["strict_route"] == full
     assert tun["dns_mode"] == ("hijack" if full else "native")
     assert tun["address"][0] == "172.29.251.1/30"
+    # Keep the test proxy local even if another TUN intercepts the host's DNS.
+    # Preserve the domain in the outbound to exercise hostname resolution.
+    assert client["dns"]["servers"][0]["tag"] == "regular-dns"
+    client["dns"]["servers"][0] = dict(type="hosts", tag="regular-dns",
+                                       predefined={"localhost": host})
     client["inbounds"] = [dict(type="direct", listen=host, listen_port=entrance)]
     payload = os.urandom(32)
     with socket.socket() as tcp, socket.socket(type=socket.SOCK_DGRAM) as udp:
@@ -125,6 +130,40 @@ def test(protocol, cert, key, encoding=None, full=False):
     print(f"{protocol} {encoding!r} full={full}: TCP and UDP loopback echo OK")
 
 
+def test_browser_dns():
+    # An unlisted process stands in for the shared Windows DNS Client.
+    link = b"vless://22e9394c-f675-4be3-a61a-8656bc5ac33e@127.0.0.1:443\n"
+    for app in ("Chrome", "Edge", "Codex", "Antigravity"):
+        config = json.loads(subprocess.check_output([emitter, "--app", app], input=link))
+        browser = app in ("Chrome", "Edge")
+        tun = config["inbounds"][0]
+        assert tun["strict_route"] == browser
+        assert tun["dns_mode"] == ("hijack" if browser else "native")
+        assert config["route"]["final"] == "direct"
+        assert config["dns"]["final"] == ("discord-dns" if browser else "regular-dns")
+        if not browser:
+            continue
+        remote = config["dns"]["servers"][-1]
+        assert remote["type"] == "https" and remote["detour"] == "proxy"
+        for idx, tag in [(0, "regular-dns"), (-1, "discord-dns")]:
+            answer = "192.0.2.12" if idx == -1 else "192.0.2.99"
+            config["dns"]["servers"][idx] = dict(type="hosts", tag=tag, predefined={"dual.test": answer})
+        port = free_port(socket.SOCK_STREAM)
+        config["inbounds"] = [dict(type="direct", listen=host, listen_port=port,
+                                   override_address="192.0.2.1", override_port=53)]
+        query = bytes.fromhex("123401000001000000000000") + b"\x04dual\x04test\0\0\1\0\1"
+        with run_box(config), socket.socket(type=socket.SOCK_DGRAM) as udp:
+            udp.settimeout(4)
+            udp.sendto(query, (host, port))
+            assert udp.recv(1024).endswith(socket.inet_aton("192.0.2.12"))
+            with socket.create_connection((host, port), 4) as tcp:
+                tcp.sendall(len(query).to_bytes(2, "big") + query)
+                with tcp.makefile("rb") as stream:
+                    size = int.from_bytes(stream.read(2), "big")
+                    assert stream.read(size).endswith(socket.inet_aton("192.0.2.12"))
+        print(app, "shared DNS over UDP/TCP OK")
+
+
 def test_dns_fallback():
     # The upstream always has both records. Only the fallback should suppress AAAA.
     link = b"vless://22e9394c-f675-4be3-a61a-8656bc5ac33e@127.0.0.1:443\n"
@@ -147,6 +186,7 @@ def test_dns_fallback():
 
 
 if __name__ == "__main__":
+    test_browser_dns()
     test_dns_fallback()
     pem = subprocess.check_output([str(core), "generate", "tls-keypair", "localhost"],
                                   stderr=subprocess.STDOUT).decode()

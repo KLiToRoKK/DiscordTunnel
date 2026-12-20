@@ -12,7 +12,7 @@ namespace DiscordTunnel
         {
             internal bool Discord, Probe, Gateway, Udp, Counted, VoiceCounted, Failed;
             internal bool ForeignFake, RecoveryCounted, Http, HttpCounted;
-            internal bool Edge, EdgeCounted, EdgeFailed, Tun, TunCounted;
+            internal bool Chrome, ChromeCounted, Edge, EdgeCounted, EdgeFailed, Tun, TunCounted;
             internal int Route = -1;
         }
 
@@ -23,13 +23,14 @@ namespace DiscordTunnel
         readonly int[,] totals = new int[2,2];
         readonly int[] gateways = new int[2];
         readonly int[,] tunFlows = new int[2,2];
+        readonly int[,] chromeFlows = new int[2,2];
         readonly int[,] edgeFlows = new int[2,2];
         string edgeError = "нет";
         readonly DateTime started = DateTime.UtcNow;
         readonly bool port443;
         readonly bool fullTun;
         readonly bool? ipv6;
-        int proxyDnsErrors;
+        int proxyDnsErrors, dnsIntercepts, dnsRequests;
         int recovered, unresolved;
         int voiceConnectRequests;
         string lastError = "нет", fatal;
@@ -100,6 +101,8 @@ namespace DiscordTunnel
             lock (gate)
             {
                 if (line.StartsWith("FATAL", StringComparison.Ordinal)) fatal = ErrorKind(line);
+                if (line.Contains("router: match") && line.Contains("=> hijack-dns")) dnsIntercepts++;
+                if (line.Contains("dns: exchange ")) dnsRequests++;
                 if (error && line.Contains("dns:") && voice) proxyDnsErrors++;
                 if (!tun && !owner && !outbound && !error && !voice && !foreign && !http) return;
                 var match = connection.Match(line);
@@ -119,6 +122,7 @@ namespace DiscordTunnel
                     string path = line.Substring(line.IndexOf("router: found process path: ", StringComparison.Ordinal) + "router: found process path: ".Length).Trim();
                     f.Discord = clients.Any(r => r.IsMatch(path));
                     f.Probe = path.EndsWith(@"\DiscordTunnel.exe", StringComparison.OrdinalIgnoreCase);
+                    f.Chrome = path.EndsWith(@"\chrome.exe", StringComparison.OrdinalIgnoreCase);
                     f.Edge = path.EndsWith(@"\msedge.exe", StringComparison.OrdinalIgnoreCase);
                 }
                 f.Gateway |= voice;
@@ -150,6 +154,11 @@ namespace DiscordTunnel
                     totals[f.Udp ? 1 : 0, f.Route]++;
                     f.Counted = true;
                 }
+                if (f.Route >= 0 && f.Chrome && !f.ChromeCounted)
+                {
+                    chromeFlows[f.Udp ? 1 : 0, f.Route]++;
+                    f.ChromeCounted = true;
+                }
                 if (f.Route >= 0 && f.Edge && !f.EdgeCounted)
                 {
                     edgeFlows[f.Udp ? 1 : 0, f.Route]++;
@@ -178,7 +187,7 @@ namespace DiscordTunnel
             lock (gate)
             {
                 return String.Join(Environment.NewLine, new[] {
-                    "Discord Tunnel · диагностика сеанса (5)",
+                    "Discord Tunnel · диагностика сеанса (6)",
                     "Режим: " + (fullTun ? "полный TUN для всего ПК" : "выборочный TUN для Discord") +
                         (ipv6.HasValue ? (ipv6.Value ? " (IPv4 и IPv6)" : " (IPv4)") : ""),
                     "Голосовой шлюз через локальный HTTP CONNECT, запросов: " + voiceConnectRequests,
@@ -189,6 +198,9 @@ namespace DiscordTunnel
                     "Перенос WebSocket на 443: " + (port443 ? "включён" : "выключен"),
                     "Discord TCP, прокси / напрямую: " + totals[0,0] + " / " + totals[0,1],
                     "Discord UDP, прокси / напрямую: " + totals[1,0] + " / " + totals[1,1],
+                    "DNS, срабатываний перехвата / запросов к ядру: " + dnsIntercepts + " / " + dnsRequests,
+                    "Chrome TCP, прокси / напрямую: " + chromeFlows[0,0] + " / " + chromeFlows[0,1],
+                    "Chrome UDP, прокси / напрямую: " + chromeFlows[1,0] + " / " + chromeFlows[1,1],
                     "Edge TCP, прокси / напрямую: " + edgeFlows[0,0] + " / " + edgeFlows[0,1],
                     "Edge UDP, прокси / напрямую: " + edgeFlows[1,0] + " / " + edgeFlows[1,1],
                     "Последняя ошибка Edge в ядре: " + edgeError,

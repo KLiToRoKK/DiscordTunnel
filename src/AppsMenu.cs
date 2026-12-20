@@ -156,6 +156,8 @@ namespace DiscordTunnel
             finally { scanningApps = false; }
         }
 
+        bool BrowserDns { get { return !fullTun.Checked && choices.Any(c => c.Checked && c.App.IsBrowser); } }
+
         void RefreshApps()
         {
             foreach (var choice in choices)
@@ -166,6 +168,7 @@ namespace DiscordTunnel
                 choice.AccessibleDescription = choice.DetectionText;
                 choice.Invalidate();
             }
+            RenderDetail();
             var names = choices.Where(c => c.Checked).Select(c => c.App.Name).ToArray();
             string count = names.Length == 0 ? "" : "  ·  " + names.Length;
             appsMenu.Text = T("Добавить в TUN","Add to TUN") + count + (appsExpanded ? "  ▴" : "  ▾");

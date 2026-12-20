@@ -32,7 +32,11 @@ namespace DiscordTunnel
         [DllImport("kernel32")] static extern bool CloseHandle(IntPtr handle);
         [DllImport("kernel32")] static extern bool AttachConsole(uint process);
         [DllImport("kernel32")] static extern bool FreeConsole();
-        [DllImport("kernel32")] static extern bool SetConsoleCtrlHandler(IntPtr handler, bool add);
+        delegate bool ConsoleHandler(uint kind);
+        // A null handler enables an inherited "ignore Ctrl+C" flag. That makes
+        // every subsequent sing-box child ignore our shutdown request.
+        static readonly ConsoleHandler HandleOwnInterrupt = kind => kind == 0;
+        [DllImport("kernel32")] static extern bool SetConsoleCtrlHandler(ConsoleHandler handler, bool add);
         [DllImport("kernel32")] static extern bool GenerateConsoleCtrlEvent(uint kind, uint group);
 
         internal static readonly string Folder = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "engine");
@@ -43,6 +47,8 @@ namespace DiscordTunnel
         Process child;
         IntPtr job;
         internal volatile bool Ready, TunOpenConflict;
+        internal Action Started;
+        internal bool ForcedStop;
         internal volatile int HttpPort;
         internal volatile string Hint;
         internal readonly ProbeRoute Probe = new ProbeRoute();
@@ -116,7 +122,12 @@ namespace DiscordTunnel
                 HttpPort = port;
             Probe.Observe(line);
             if (Session != null) Session.Observe(line);
-            if (line.Contains("sing-box started")) Ready = true;
+            if (line.Contains("sing-box started"))
+            {
+                Ready = true;
+                var callback = Started;
+                if (callback != null) callback();
+            }
             if (line.StartsWith("FATAL", StringComparison.Ordinal))
             {
                 TunOpenConflict = SessionReport.IsTunOpenConflict(line);
@@ -140,13 +151,12 @@ namespace DiscordTunnel
                     {
                         try
                         {
-                            if (SetConsoleCtrlHandler(IntPtr.Zero, true))
-                                GenerateConsoleCtrlEvent(0, 0);
-                            child.WaitForExit(1500);
+                            if (SetConsoleCtrlHandler(HandleOwnInterrupt, true) && GenerateConsoleCtrlEvent(0, 0))
+                                child.WaitForExit(6500);
                         }
-                        finally { FreeConsole(); }
+                        finally { FreeConsole(); } // Also unregisters our temporary handler.
                     }
-                    if (!child.HasExited) child.Kill();
+                    if (!child.HasExited) { ForcedStop = true; child.Kill(); }
                     child.WaitForExit(2500);
                 }
             }

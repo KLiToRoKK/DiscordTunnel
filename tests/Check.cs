@@ -12,6 +12,13 @@ namespace DiscordTunnel
         static void Main(string[] args)
         {
             var clients = DiscordClients.Find(null);
+            if (args.Length == 2 && args[0] == "--app")
+            {
+                var selected = TunnelApp.Catalog.Single(a => a.Name == args[1]);
+                Console.WriteLine(Routing.Build(Profile.Parse(Console.ReadLine()), clients,
+                    extraApps: selected.Patterns(selected.Find()).ToArray(), browserDns: selected.IsBrowser));
+                return;
+            }
             if (args.Length == 1 && (args[0] == "--full" || args[0] == "--full4"))
             {
                 Console.WriteLine(Routing.Build(Profile.Parse(Console.ReadLine()), clients, fullTun: true, httpPort: 0, ipv4Dns: args[0] == "--full4"));
@@ -37,6 +44,14 @@ namespace DiscordTunnel
             if (!session.Summary("test").Contains("TUN TCP, прокси / напрямую: 1 / 0") ||
                 !session.Summary("test").Contains("TUN UDP, прокси / напрямую: 0 / 1"))
                 throw new Exception("Full TUN flow counters");
+            session.Observe(@"DEBUG [14 0ms] router: found process path: C:\Browser\chrome.exe");
+            session.Observe("INFO [14 1ms] outbound/vless[proxy]: outbound connection to unit.test:443");
+            session.Observe("DEBUG [15 0ms] router: match[0] port=53 => hijack-dns");
+            session.Observe("DEBUG [15 0ms] dns: exchange private.test. IN A");
+            var summary = session.Summary("test");
+            if (!summary.Contains("Chrome TCP, прокси / напрямую: 1 / 0") ||
+                !summary.Contains("запросов к ядру: 1 / 1") || summary.Contains("private.test"))
+                throw new Exception("Browser or DNS report regression");
             string id = "22e9394c-f675-4be3-a61a-8656bc5ac33e";
             string vless = "vless://" + id + "@127.0.0.1:443?";
             string address = id + "@192.0.2.1";
@@ -46,6 +61,17 @@ namespace DiscordTunnel
             var expected = Profile.Parse("vless://" + address + ":443" + realityQuery.Replace(@"\.", "."));
             if (serializer.Serialize(expected) != serializer.Serialize(Profile.Parse(markdown + realityQuery)))
                 throw new Exception("Markdown formatting changed the REALITY outbound");
+            var busy = new[] {"discordtunnel", "DiscordTunnel-2", "OtherVPN"};
+            var available = Routing.ChooseAdapter(busy, null, null);
+            if (available != "DiscordTunnel-3" ||
+                Routing.ChooseAdapter(busy, available, "DiscordTunnel-4") != "DiscordTunnel-5" ||
+                Routing.ChooseAdapter(new string[0], "DiscordTunnel", null) != "DiscordTunnel-2" ||
+                Routing.ChooseAdapter(new[] {"DiscordTunnel-2"}, null, null) != "DiscordTunnel" ||
+                Routing.ChooseAdapter(new string[0], "DiscordTunnel", "DiscordTunnel-2") != "DiscordTunnel-3")
+                throw new Exception("TUN name selection regression");
+            var rapid = Routing.Build(Profile.Parse(vless), clients, adapterName: available, browserDns: true);
+            if (!rapid.Contains("\"interface_name\":\"DiscordTunnel-3\"") || !rapid.Contains("\"strict_route\":true"))
+                throw new Exception("Discord + Chrome restart policy");
             string adapterError = SessionReport.ErrorKind("FATAL start inbound/tun: create adapter: access is denied (0x00000005)");
             if (!adapterError.Contains("недостаточно прав") || !adapterError.Contains("0x00000005"))
                 throw new Exception("Lost TUN start error");

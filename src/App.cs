@@ -64,7 +64,20 @@ namespace DiscordTunnel
                 finally { if (checking == active) checking = null; }
             };
             timer.Tick += delegate { UpdateState(); };
-            Shown += delegate { FindClients(); link.Focus(); };
+            Shown += delegate
+            {
+                FindClients();
+                link.Focus();
+                // Overlap the one-time integrity check with the saved-link debounce.
+                // Start still requires successful verification and rechecks on failure.
+                if (link.TextLength != 0) Task.Run(() =>
+                {
+                    try { Engine.Verify(); }
+                    catch (IOException) {}
+                    catch (UnauthorizedAccessException) {}
+                    catch (System.Security.Cryptography.CryptographicException) {}
+                });
+            };
         }
 
         void FindClients()
@@ -86,18 +99,54 @@ namespace DiscordTunnel
         bool preparing;
         ProxyCheck.Connectivity connectivity;
 
-        bool usedAlternateAdapter, waitingToRetry;
+        bool retryAttempt, waitingToRetry;
+        string adapterName, lastAdapter;
+        readonly Stopwatch sinceStop = new Stopwatch();
+        readonly Stopwatch launch = new Stopwatch();
+        long prepareMs, readyMs, exitCheckMs, firstAttemptMs;
 
-        void Toggle()
+        Task<bool> stopping;
+
+        async void Toggle()
         {
-            if (preparing) return;
-            if (engine != null) { Stop(); return; }
-            StartTunnel(false);
+            if (preparing || stopping != null) return;
+            if (engine == null) { StartTunnel(false); return; }
+            timer.Stop();
+            waitingToRetry = false;
+            CancelLinkCheck();
+            connect.Enabled = checkLink.Enabled = openClient.Enabled = voice.Enabled = false;
+            SetStatus("Отключаем TUN…");
+            var active = engine;
+            RefreshConnectText(true);
+            stopping = Task.Run(() =>
+            {
+                // Avoid interrupting the Windows device creation sequence on a fast cancel.
+                try
+                {
+                    if (!active.Ready && !active.Ended)
+                        SpinWait.SpinUntil(() => active.Ready || active.Ended, 1500);
+                }
+                finally { active.Dispose(); }
+                return Routing.WaitForRelease(true, 2000);
+            });
+            bool released = false;
+            try { released = await stopping; }
+            catch (System.Net.NetworkInformation.NetworkInformationException) { /* Recheck before launch. */ }
+            catch (System.ComponentModel.Win32Exception) { active.ForcedStop = true; }
+            if (closing || IsDisposed) return;
+            Stop();
+            if (!released) SetStatus("Windows ещё освобождает адрес TUN. При запуске проверим его снова.");
+            connect.Enabled = true;
         }
 
-        async void StartTunnel(bool alternateAdapter)
+        async void StartTunnel(bool retry)
         {
-            usedAlternateAdapter = alternateAdapter;
+            retryAttempt = retry;
+            if (!retry)
+            {
+                launch.Restart();
+                prepareMs = readyMs = exitCheckMs = firstAttemptMs = -1;
+            }
             try
             {
                 var proxy = Profile.Parse(link.Text);
@@ -111,17 +160,20 @@ namespace DiscordTunnel
                 RenderLink();
                 SetStatus("Создаётся сетевой интерфейс…");
                 bool full = fullTun.Checked, rewrite = voice443.Checked;
-                if (!alternateAdapter) connectivity = ProxyCheck.Connectivity.Unknown;
-                if (full && !alternateAdapter) SetStatus("Проверяем IPv6 через прокси…");
+                if (!retry) connectivity = ProxyCheck.Connectivity.Unknown;
+                if (full && !retry) SetStatus("Проверяем IPv6 через прокси…");
                 string selected = manual;
+                string recent = sinceStop.IsRunning && sinceStop.ElapsedMilliseconds < 15000 ? lastAdapter : null;
+                string failed = retry ? adapterName : null;
                 var additional = choices.Where(c => !full && c.Checked).Select(c => c.App).ToArray();
                 var prepared = await Task.Run(() =>
                 {
                     bool ipv6 = full || Routing.HasIPv6Route();
-                    if (alternateAdapter && Routing.TunAddressInUse(ipv6))
+                    if (!Routing.WaitForRelease(ipv6, 2000))
                         throw new System.IO.IOException("Адрес TUN занят другим интерфейсом. Остановите конфликтующий туннель и повторите подключение.");
+                    string name = Routing.AvailableAdapter(recent, failed);
                     Engine.Verify();
-                    var support = full && !alternateAdapter ? ProxyCheck.DetectConnectivity(proxy) : connectivity;
+                    var support = full && !retry ? ProxyCheck.DetectConnectivity(proxy) : connectivity;
                     var clientsFound = DiscordClients.Find(selected);
                     var patterns = additional.SelectMany(app =>
                     {
@@ -130,20 +182,34 @@ namespace DiscordTunnel
                             throw new IOException(app.Name + " — приложение не найдено. Проверьте выбор в настройках.");
                         return app.Patterns(files);
                     }).Distinct().ToArray();
-                    string config = Routing.Build(proxy, clientsFound, rewrite, fullTun: full, httpPort: 0, ipv6Route: ipv6, alternateAdapter: alternateAdapter, extraApps: patterns,
-                        ipv4Dns: support == ProxyCheck.Connectivity.IPv4Only);
-                    return new { Support = support, Clients = clientsFound, Config = config,
+                    string config = Routing.Build(proxy, clientsFound, rewrite, fullTun: full, httpPort: 0, ipv6Route: ipv6, adapterName: name, extraApps: patterns,
+                        ipv4Dns: support == ProxyCheck.Connectivity.IPv4Only, browserDns: additional.Any(a => a.IsBrowser));
+                    return new { Name = name, Support = support, Clients = clientsFound, Config = config,
                         Session = new SessionReport(clientsFound.ProcessPatterns(), !full && rewrite, full, ipv6) };
                 });
                 if (closing || IsDisposed) return;
+                adapterName = prepared.Name;
                 connectivity = prepared.Support;
                 detected = prepared.Clients;
                 RefreshClients();
                 engine = new Engine();
                 engine.Session = prepared.Session;
-                engine.Start(prepared.Config);
-                connect.Text = T("Выключить TUN","Disable TUN");
+                var active = engine;
+                active.Started = delegate
+                {
+                    try
+                    {
+                        BeginInvoke((Action)delegate
+                        {
+                            if (!closing && engine == active && stopping == null && !waitingToRetry) UpdateState();
+                        });
+                    }
+                    catch (InvalidOperationException) {} // Window closed during startup.
+                };
+                prepareMs = launch.ElapsedMilliseconds;
                 startup.Restart();
+                engine.Start(prepared.Config);
+                RefreshConnectText();
                 timer.Start();
             }
             catch (Exception ex)
@@ -162,10 +228,10 @@ namespace DiscordTunnel
 
         void UpdateState()
         {
-            if (engine == null) return;
+            if (engine == null || stopping != null) return;
             if (waitingToRetry)
             {
-                if (startup.ElapsedMilliseconds < 1800) return;
+                if (startup.ElapsedMilliseconds < 300) return;
                 waitingToRetry = false;
                 timer.Stop();
                 engine.Dispose();
@@ -180,14 +246,18 @@ namespace DiscordTunnel
                 // ExitCode above drains redirected output before we inspect the final error.
                 if (!engine.Ready && engine.TunOpenConflict)
                 {
-                    if (!usedAlternateAdapter)
+                    if (!retryAttempt)
                     {
+                        firstAttemptMs = launch.ElapsedMilliseconds;
                         waitingToRetry = true;
                         startup.Restart();
+                        RefreshConnectText();
                         SetStatus("Адаптер занят. Повторяем подключение с резервным именем…");
                         return;
                     }
-                    reason += " Остановите конфликтующий туннель и повторите подключение.";
+                    Stop(reason);
+                    SetStatus("Windows не освободила адаптер TUN. Повторите подключение.");
+                    return;
                 }
                 Stop(reason);
                 SetStatus("Туннель остановлен. " + reason);
@@ -195,6 +265,11 @@ namespace DiscordTunnel
             }
             if (engine.Ready)
             {
+                if (readyMs < 0)
+                {
+                    readyMs = launch.ElapsedMilliseconds;
+                    RefreshConnectText();
+                }
                 if (!activeCheckStarted && (fullTun.Checked || engine.HttpPort > 0)) { activeCheckStarted = true; StartLinkCheck(); }
                 voice.Enabled = checking != engine;
                 openClient.Enabled = !fullTun.Checked && engine.HttpPort > 0;
@@ -221,10 +296,20 @@ namespace DiscordTunnel
             }
         }
 
+        static string Timing(long ms) { return ms < 0 ? "—" : ms.ToString(); }
+
         string CurrentReport(string state)
         {
             string result = engine.Session.Summary(state);
+            result += Environment.NewLine + "Запуск TUN от нажатия, мс (подготовка / готовность / конец проверки): " +
+                Timing(prepareMs) + " / " + Timing(readyMs) + " / " + Timing(exitCheckMs) +
+                Environment.NewLine + "Адаптер: " + adapterName +
+                (retryAttempt ? ", первая попытка завершилась через " + firstAttemptMs + " мс" : "") +
+                (engine.ForcedStop ? ", принудительная остановка ядра" : "");
             if (fullTun.Checked) result += Environment.NewLine + "IPv6 probe: " + connectivity;
+            else result += Environment.NewLine + "Выбрано: " + String.Join(" + ", new[] {"Discord"}.Concat(
+                choices.Where(c => c.Checked).Select(c => c.App.Name))) + Environment.NewLine +
+                (BrowserDns ? "DNS Windows: через прокси для всего ПК" : "DNS Windows: выборочный режим");
             if (fullTun.Checked && activeCheckStarted)
                 result += Environment.NewLine + (linkState == LinkState.Testing ? "Проверка TUN не завершена." : FullStatus());
             if (voiceMessage.StartsWith("UDP:", StringComparison.Ordinal))
@@ -241,7 +326,17 @@ namespace DiscordTunnel
             if (engine != null)
             {
                 CancelLinkCheck();
-                engine.Dispose();
+                if (stopping == null) engine.Dispose();
+                else
+                {
+                    // The tray can request exit while the asynchronous disconnect is in progress.
+                    try { stopping.GetAwaiter().GetResult(); }
+                    catch (System.Net.NetworkInformation.NetworkInformationException) {}
+                    catch (System.ComponentModel.Win32Exception) { engine.ForcedStop = true; }
+                    stopping = null;
+                }
+                lastAdapter = adapterName;
+                sinceStop.Restart();
                 string previousReport = CurrentReport(reason);
                 linkState = LinkState.Pending;
                 try

@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Diagnostics;
 using System.Linq;
 using System.Net;
 using System.Net.Security;
@@ -104,7 +105,14 @@ namespace DiscordTunnel
                     {
                         stage = "STUN";
                         CheckStun(sock);
-                        result = "получен ответ STUN";
+                        // The first exchange can include proxy setup. Time the established UDP path.
+                        var elapsed = Stopwatch.StartNew();
+                        try
+                        {
+                            CheckStun(sock, 1);
+                            result = "получен ответ STUN, повторный запрос " + elapsed.ElapsedMilliseconds + " мс";
+                        }
+                        catch (SocketException) { result = "получен ответ STUN, нет повторного ответа"; }
                     }
                     else
                     {
@@ -116,11 +124,13 @@ namespace DiscordTunnel
                             stage = "WebSocket";
                             using (var wire = new BufferedStream(tls))
                             {
+                                var elapsed = Stopwatch.StartNew();
                                 CheckUpgrade(wire, host, port);
+                                long upgradeMs = elapsed.ElapsedMilliseconds;
                                 stage = "приветствие Discord";
                                 CheckVoiceHello(wire);
+                                result = "получено приветствие Discord, HTTP 101 за " + upgradeMs + " мс";
                             }
-                            result = "получено приветствие Discord";
                         }
                     }
                 }
@@ -134,19 +144,19 @@ namespace DiscordTunnel
             return result + " (" + route.Finish() + ")";
         }
 
-        static void CheckStun(Socket socket)
+        static void CheckStun(Socket socket, int attempts = 2)
         {
             var request = new byte[20];
             request[1] = 1; // STUN Binding Request
             Buffer.BlockCopy(new byte[] {0x21, 0x12, 0xa4, 0x42}, 0, request, 4, 4);
             Buffer.BlockCopy(RandomBytes(12), 0, request, 8, 12);
             var buffer = new byte[2048];
-            for (int i = 0; i < 2; i++)
+            for (int i = 0; i < attempts; i++)
             {
                 socket.Send(request);
                 int n;
                 try { n = socket.Receive(buffer); }
-                catch (SocketException ex) { if (ex.SocketErrorCode == SocketError.TimedOut && i == 0) continue; throw; }
+                catch (SocketException ex) { if (ex.SocketErrorCode == SocketError.TimedOut && i + 1 < attempts) continue; throw; }
                 if (n >= 20 && buffer[0] == 1 && buffer[1] == 1 && n == 20 + buffer[2] * 256 + buffer[3]
                     && buffer.Skip(4).Take(16).SequenceEqual(request.Skip(4))) return;
                 throw new InvalidDataException();
